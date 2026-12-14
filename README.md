@@ -40,6 +40,8 @@ magpie gateway-key admin <id> local
 4. 点击「保存设置」，定时检测才会生效。
 5. 随时可以点击「立即检测」，使用当前勾选的模型和阈值运行一次。
 
+检测会同时处理最多 5 个账号；每个账号内按勾选的模型依次检测。
+
 ## 结果说明
 
 - 指纹与参考模型一致：正常。
@@ -47,8 +49,8 @@ magpie gateway-key admin <id> local
 - 降智账号自动停用 24 小时，到期后自动恢复；暂停期间会跳过该账号的检测。
 - 页面「暂停中的账号」会显示恢复时间，也可以点击「立即启用」提前恢复。
 - 近似模型（如 `gpt-6.1-sol` 与 `gpt-6-astra`）仍显示证据不足，不会自动停用。
-- 其他错误只记录，不会自动停用账号。
+- 「检测失败」不是降智结论：请求超时（单次请求 120 秒内没有返回）、限流等只表示本次没有拿到可用结果，不会自动停用账号。
 
 ## 致谢
 
-感谢 **xqy2006** 的 [ModelTrace](https://github.com/xqy2006/ModelTrace)（指纹算法与指纹库），以及 **dwy124610** 的 [gpt 降智指纹批检](https://github.com/dwy124610/model-trace-batch)
+感谢 **xqy2006** 的 [ModelTrace](https://github.com/xqy2006/ModelTrace)（指纹算法与指纹库），以及 **dwy124610** 的 [gpt 降智指纹批检](https://github.com/dwy124610/model-trace-batch)（旧版 Magpie 插件）。两者均以 MIT 许可证发布，相应的版权和许可证声明保留在 `vendor/LICENSE.ModelTrace`、`old/LICENSE` 和本仓库的 `LICENSE` 中。

@@ -32,7 +32,7 @@ function setup({ initial = [account('a')], scorer = healthy, canManage = true } 
     },
   };
   const store = createStore(':memory:');
-  const scanner = createScanner({ gateway, store, now: () => time, sleep: async ms => { time += ms; }, scorer });
+  const scanner = createScanner({ gateway, store, now: () => time, scorer });
   return {
     gateway, store, scanner, calls, list, enabled,
     advance: ms => { time += ms; },
@@ -154,6 +154,27 @@ test('scheduled checks cover every enabled official account, including newly add
     expect(detail.rows.every(row => row.status === 'healthy')).toBe(true);
     expect(c.calls.probe.some(call => call.accountId === b)).toBe(false);
     expect(c.calls.probe).toHaveLength(6);
+  } finally { c.close(); }
+});
+
+test('up to five accounts are checked concurrently', async () => {
+  const c = setup({ initial: ['a', 'b', 'c', 'd', 'e', 'f'].map(suffix => account(suffix)) });
+  try {
+    let inFlight = 0;
+    let peak = 0;
+    c.setProbe(async (_, question) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return output(question);
+    });
+    const { runId } = await c.scanner.dispatch({ op: 'start', models: ['gpt-6.1-sol'], threshold: 3 });
+    await c.scanner.idle();
+    expect(peak).toBe(5);
+    const detail = await c.scanner.dispatch({ op: 'details', runId });
+    expect(detail.rows).toHaveLength(6);
+    expect(detail.rows.every(row => row.status === 'healthy')).toBe(true);
   } finally { c.close(); }
 });
 

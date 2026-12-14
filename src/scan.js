@@ -6,7 +6,7 @@ import { detectModel } from './detect.js';
 
 const scheduleKey = 'schedule';
 const pauseMs = 24 * 60 * 60 * 1000;
-const accountGap = 15_000;
+const accountConcurrency = 5;
 const opaqueId = /^[a-z0-9_-]{43}$/i;
 const jobId = /^[a-f0-9-]{36}$/i;
 const modelName = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -34,17 +34,7 @@ function thresholdValueOrThrow(value) {
   return value;
 }
 
-function wait(ms, signal) {
-  return new Promise((resolve, reject) => {
-    const end = () => { clearTimeout(timer); signal.removeEventListener('abort', stop); };
-    const stop = () => { end(); reject(new ProbeError('cancelled')); };
-    const timer = setTimeout(() => { end(); resolve(); }, ms);
-    signal.addEventListener('abort', stop, { once: true });
-    if (signal.aborted) stop();
-  });
-}
-
-export function createScanner({ gateway, store, now = Date.now, scorer = defaultScore, sleep = wait }) {
+export function createScanner({ gateway, store, now = Date.now, scorer = defaultScore }) {
   let active;
   let maintaining = false;
   store.repair(now());
@@ -123,35 +113,36 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
       group.rows.push({ target, rowId: rowIds[index] });
       groups.set(target.accountId, group);
     });
-    let nextStart = 0;
-    let firstAccount = true;
-    for (const { account, rows } of groups.values()) {
-      if (signal.aborted) break;
-      if (!firstAccount) {
-        const pause = nextStart - now();
-        if (pause > 0) await sleep(pause, signal);
-      }
-      nextStart = now() + accountGap;
-      firstAccount = false;
-      for (const { target, rowId } of rows) {
-        if (signal.aborted) break;
-        store.markRunning(rowId);
-        batch.running.add(rowId);
-        let result;
-        try {
-          result = await detectModel({ target, probe: (item, question, stop) => gateway.probe(item, question, stop), threshold, scorer, signal });
-        } finally {
-          batch.running.delete(rowId);
+    const list = [...groups.values()];
+    let next = 0;
+    async function worker() {
+      while (!signal.aborted) {
+        const group = list[next++];
+        if (!group) return;
+        for (const { target, rowId } of group.rows) {
+          if (signal.aborted) break;
+          store.markRunning(rowId);
+          batch.running.add(rowId);
+          let result;
+          try {
+            result = await detectModel({ target, probe: (item, question, stop) => gateway.probe(item, question, stop), threshold, scorer, signal });
+          } finally {
+            batch.running.delete(rowId);
+          }
+          store.record(rowId, result);
+          if (result.status === 'degraded') {
+            await pauseAccount(group.account, result, target);
+            store.skipAccount(id, group.account.accountId, 'account_paused');
+            break;
+          }
+          if (result.status === 'cancelled') break;
         }
-        store.record(rowId, result);
-        if (result.status === 'degraded') {
-          await pauseAccount(account, result, target);
-          store.skipAccount(id, account.accountId, 'account_paused');
-          break;
-        }
-        if (result.status === 'cancelled') break;
       }
     }
+    const results = await Promise.allSettled(Array.from(
+      { length: Math.min(accountConcurrency, list.length) }, () => worker()));
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
     return { targets: planned.length };
   }
 
