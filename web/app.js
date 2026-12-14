@@ -34,6 +34,8 @@ const errorMessages = {
 };
 const label = (table, value) => value == null ? '' : (table[value] ?? value);
 
+const ADMIN_KEY_MASK = '****';
+
 let state;
 let initialized = false;
 let selectedRun = '';
@@ -42,6 +44,8 @@ let formDirty = false;
 let busy = false;
 let polling = false;
 let detailsRevision = 0;
+let adminKeySaved = false;
+let adminKeyMasked = false;
 
 function notice(text) {
   el('notice').textContent = text;
@@ -105,9 +109,16 @@ function updateScheduleState() {
     : '定时检测未开启。';
 }
 
-function renderModelOptions(options) {
-  selectedModels = new Set(state.settings.models);
-  el('models').replaceChildren(...options.map(id => {
+function renderModelOptions(options, models) {
+  selectedModels = new Set(models);
+  const list = el('models');
+  const signature = JSON.stringify(options);
+  if (list.dataset.options === signature) {
+    for (const input of list.querySelectorAll('input')) input.checked = selectedModels.has(input.value);
+    return;
+  }
+  list.dataset.options = signature;
+  list.replaceChildren(...options.map(id => {
     const item = document.createElement('label');
     item.className = 'model-option';
     const input = document.createElement('input');
@@ -123,21 +134,51 @@ function renderModelOptions(options) {
   }));
 }
 
+function syncForm(settings, options) {
+  if (el('cron').value !== settings.cron) el('cron').value = settings.cron;
+  if (el('threshold').value !== String(settings.threshold)) el('threshold').value = settings.threshold;
+  renderModelOptions(options ?? [], settings.models ?? []);
+}
+
 function initializeForm(data) {
-  el('cron').value = data.settings.cron;
-  el('threshold').value = data.settings.threshold;
-  renderModelOptions(data.modelOptions ?? []);
   el('cron').disabled = false;
   el('threshold').disabled = false;
   formDirty = false;
   initialized = true;
+  syncForm(data.settings, data.modelOptions);
   updateScheduleState();
+}
+
+function showAdminKeyMask() {
+  const input = el('adminKey');
+  adminKeyMasked = true;
+  input.type = 'text';
+  input.value = ADMIN_KEY_MASK;
+  input.dataset.masked = 'true';
+}
+
+function clearAdminKeyMask() {
+  if (!adminKeyMasked) return;
+  const input = el('adminKey');
+  adminKeyMasked = false;
+  input.type = 'password';
+  input.value = '';
+  delete input.dataset.masked;
+}
+
+function renderAdminKeyState(saved) {
+  adminKeySaved = saved;
+  const input = el('adminKey');
+  if (document.activeElement === input) return;
+  if (saved && !adminKeyMasked && !input.value.trim()) showAdminKeyMask();
+  else if (!saved && adminKeyMasked) clearAdminKeyMask();
 }
 
 function updateManageState(data) {
   el('manageState').textContent = data.manage
     ? '已保存管理密钥。若停用或启用时提示权限不足，请确认它在 Magpie 中已设为「管理 Magpie · 仅本机」并处于启用状态。'
     : '尚未配置管理密钥：检测仍可运行，但不会自动停用账号。';
+  renderAdminKeyState(Boolean(data.manage));
 }
 
 function updateRunState(data) {
@@ -281,6 +322,7 @@ async function refresh() {
     state = data;
     setConnection(true);
     if (!initialized) initializeForm(data);
+    else if (!formDirty) syncForm(data.settings, data.modelOptions);
     updateManageState(data);
     updateScheduleState();
     updateRunState(data);
@@ -302,7 +344,8 @@ async function refresh() {
 
 function updateControls() {
   const ready = initialized && Boolean(state);
-  el('saveAdminKey').disabled = !ready || busy;
+  const keyReady = !adminKeyMasked && Boolean(el('adminKey').value.trim());
+  el('saveAdminKey').disabled = !ready || busy || !keyReady;
   el('saveSettings').disabled = !ready || busy;
   el('cron').disabled = !ready || busy;
   el('threshold').disabled = !ready || busy;
@@ -322,21 +365,38 @@ async function perform(action) {
 }
 
 el('saveAdminKey').onclick = () => perform(async () => {
+  if (adminKeyMasked) return;
   const key = el('adminKey').value.trim();
   if (!key) throw new Error('请粘贴管理 Magpie 的密钥。');
   const result = await send('adminKey', { key });
+  clearAdminKeyMask();
   el('adminKey').value = '';
+  adminKeySaved = Boolean(result.manage);
+  if (adminKeySaved) showAdminKeyMask();
   notice(result.manage ? '管理密钥已保存，后续自动停用和启用会使用它。' : '密钥已保存。');
   await refresh();
 });
+el('adminKey').onfocus = () => {
+  clearAdminKeyMask();
+  updateControls();
+};
+el('adminKey').onblur = () => {
+  const input = el('adminKey');
+  if (!input.value.trim() && adminKeySaved) showAdminKeyMask();
+  updateControls();
+};
+el('adminKey').oninput = () => updateControls();
 el('adminKey').onkeydown = event => {
-  if (event.key === 'Enter') { event.preventDefault(); el('saveAdminKey').click(); }
+  if (event.key === 'Enter' && !adminKeyMasked) { event.preventDefault(); el('saveAdminKey').click(); }
 };
 el('cron').oninput = markDirty;
 el('threshold').oninput = markDirty;
 el('saveSettings').onclick = () => perform(async () => {
-  await send('save', { cron: cronValue(), models: currentModels(), threshold: thresholdValue() });
+  const result = await send('save', { cron: cronValue(), models: currentModels(), threshold: thresholdValue() });
+  if (state) state.settings = result.settings;
   formDirty = false;
+  syncForm(result.settings, state?.modelOptions ?? []);
+  updateScheduleState();
   notice('设置已保存。');
   await refresh();
 });

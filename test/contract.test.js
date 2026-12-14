@@ -35,6 +35,9 @@ test('the page API needs the page capability, accepts only the local origin and 
     const asset = await fetch(root + '/app.js', { headers: { Origin: 'null' } });
     expect(asset.status).toBe(200);
     expect(asset.headers.get('access-control-allow-origin')).toBe('null');
+    const theme = await fetch(root + '/theme.js', { headers: { Origin: 'null' } });
+    expect(theme.status).toBe(200);
+    expect(theme.headers.get('access-control-allow-origin')).toBe('null');
     expect((await fetch(root + '/v1/page')).status).toBe(405);
   } finally { server.stop(true); }
 });

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="gpt-degrade-page" content="__PAGE_KEY__">
   <title>GPT 降智自动停用</title>
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
@@ -18,7 +19,7 @@
 
     <section class="card" aria-labelledby="manageTitle">
       <h2 id="manageTitle">管理 Magpie 密钥</h2>
-      <p class="muted">自动停用和重新启用账号需要一把在 Magpie 中授予「管理 Magpie · 仅本机」的网关密钥。密钥只保存在插件私有数据中，保存后不会回显到页面。</p>
+      <p class="muted">自动停用和重新启用账号需要一把在 Magpie 中授予「管理 Magpie · 仅本机」的网关密钥。密钥只保存在插件私有数据中，保存后输入框以 **** 显示，不会回显真实密钥。</p>
       <p class="muted">Magpie 没有提供让插件自动获取或自行提升管理密钥的接口，这一步需要你在 Magpie 中一次性完成；保存后插件会记住，不会每次再问。如果你之前已经给旧插件配置过 admin-key 或环境变量，插件会自动沿用。</p>
       <details class="help">
         <summary>怎么创建这把密钥</summary>
