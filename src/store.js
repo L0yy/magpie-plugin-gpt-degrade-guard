@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync } from 'node:fs';
 
-export const outcomes = ['pending', 'running', 'healthy', 'degraded', 'unsure', 'failed', 'skipped', 'cancelled'];
+export const outcomes = ['pending', 'running', 'healthy', 'non_luna', 'degraded', 'unsure', 'failed', 'skipped', 'cancelled'];
 
 export function createStore(path) {
   const db = new Database(path, { strict: true });

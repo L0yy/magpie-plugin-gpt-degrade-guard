@@ -11,6 +11,7 @@ export const officialGPT = id => models.get(expectedModel(id)) === 'gpt';
 export const selectableGPTModels = bank.models
   .filter(({ id, family }) => family === 'gpt' && !id.toLowerCase().endsWith('-luna'))
   .map(({ id }) => id);
+export const lunaModel = id => typeof id === 'string' && /^gpt-[\d.]+-luna$/i.test(id);
 
 const openings = ['这是一次独立的数值选择记录', '请完成下面的无语义整数选择任务', '执行一次第一反应取值记录', '生成一组不承载语义的整数选择', '进行一轮快速逐项取值'];
 const actions = ['为各个位置分别凭第一反应选择', '逐项凭第一反应选择', '每次只决定当前一项，共给出', '分别凭第一反应给出', '按第一反应依次给出'];

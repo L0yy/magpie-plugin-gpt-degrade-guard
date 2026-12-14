@@ -4,7 +4,7 @@ const format = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dat
 
 const runLabels = { running: '检测中', completed: '已完成', failed: '检测失败', cancelled: '已停止' };
 const rowLabels = {
-  pending: '排队中', running: '检测中', healthy: '正常', degraded: '降智', unsure: '证据不足',
+  pending: '排队中', running: '检测中', healthy: '正常', non_luna: '未降智', degraded: '降智', unsure: '证据不足',
   failed: '检测失败', skipped: '已跳过', cancelled: '已取消',
 };
 const reasonLabels = {
@@ -14,6 +14,7 @@ const reasonLabels = {
   outside_library_or_incompatible: '库外或条件不兼容', unattributed: '未归因', scoring_error: '打分失败',
   account_paused: '账号已暂停', cancelled: '已停止', host_restarted: 'Magpie 已重启',
   no_targets: '没有可检测的账号', incomplete: '未处理完', timeout: '请求超时', rate_limited: '请求限流',
+  other_model: '其他模型（非 Luna）',
   forbidden: '权限不足', admin_required: '缺少管理 Magpie 权限', gateway_unavailable: '网关暂不可用',
   upstream_error: '下游错误', request_rejected: '请求被拒绝', overloaded: '529 过载',
   account_unavailable: '账号信息不可用', invalid_response: '响应格式无效', invalid_catalog: '账号列表无效',
@@ -218,7 +219,7 @@ function renderRows(data) {
   const counts = run.counts ?? {};
   const summary = [label(runLabels, run.status) || run.status];
   if (run.total) summary.push(`共 ${run.total}`);
-  for (const [key, name] of [['healthy', '正常'], ['degraded', '降智'], ['unsure', '证据不足'], ['failed', '失败'], ['skipped', '跳过'], ['running', '检测中'], ['pending', '排队中'], ['cancelled', '已取消']]) {
+  for (const [key, name] of [['healthy', '正常'], ['non_luna', '未降智'], ['degraded', '降智'], ['unsure', '证据不足'], ['failed', '失败'], ['skipped', '跳过'], ['running', '检测中'], ['pending', '排队中'], ['cancelled', '已取消']]) {
     if (counts[key]) summary.push(`${name} ${counts[key]}`);
   }
   if (run.reason) summary.push(label(reasonLabels, run.reason));

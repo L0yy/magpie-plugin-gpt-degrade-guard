@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { challenges, outcome, sample, score, selectableGPTModels } from '../src/probes.js';
+import { challenges, lunaModel, outcome, sample, score, selectableGPTModels } from '../src/probes.js';
 import provenance from '../vendor/provenance.json' with { type: 'json' };
 
 const output = question => Array.from({ length: question.expected_count }, (_, i) => i * 133 % 355 + 1).join(', ');
@@ -26,4 +26,6 @@ test('bundled reference matches its origin and valid three-challenge scoring', (
 test('Luna models are not offered as detection targets', () => {
   expect(selectableGPTModels).toContain('gpt-6.1-sol');
   expect(selectableGPTModels.some(model => model.endsWith('-luna'))).toBe(false);
+  expect(lunaModel('gpt-5.6-luna')).toBe(true);
+  expect(lunaModel('gpt-6.1-sol')).toBe(false);
 });

@@ -43,7 +43,7 @@ test('two successes followed by three consecutive 529 responses still degrade', 
   expect(calls).toBe(5);
 });
 
-test('a first-round fingerprint mismatch degrades the account without a confirming round', async () => {
+test('a first-round Luna model degrades the account without a confirming round', async () => {
   let calls = 0;
   const result = await detectModel({ target, threshold: 3, scorer: () => accepted('gpt-6-luna'), probe: async (_, question) => {
     calls += 1;
@@ -54,9 +54,11 @@ test('a first-round fingerprint mismatch degrades the account without a confirmi
   expect(calls).toBe(3);
 });
 
-test('a first-round near model is also degraded', async () => {
-  const result = await detectModel({ target, threshold: 3, scorer: () => accepted('gpt-6-astra'), probe: async (_, question) => output(question) });
-  expect(result).toMatchObject({ status: 'degraded', reason: 'fingerprint_mismatch' });
+test('a first-round non-Luna model is not degraded, including a near model', async () => {
+  for (const model of ['gpt-6-astra', 'gpt-6.2-sol']) {
+    const result = await detectModel({ target, threshold: 3, scorer: () => accepted(model), probe: async (_, question) => output(question) });
+    expect(result).toMatchObject({ status: 'non_luna', reason: 'other_model' });
+  }
 });
 
 test('a round without an accepted model stays inconclusive', async () => {

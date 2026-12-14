@@ -1,11 +1,15 @@
-import { challenges, outcome, sample, score as defaultScore } from './probes.js';
+import { challenges, lunaModel, outcome, sample, score as defaultScore } from './probes.js';
 
 const overloaded = error => error?.httpStatus === 529 || error?.code === 'overloaded';
 const cancelled = (error, signal) => signal?.aborted || error?.code === 'cancelled';
 
 function decide(result) {
   if (result.status === 'match') return { status: 'healthy', reason: null, evidence: result.evidence };
-  if (result.status === 'mismatch') return { status: 'degraded', reason: 'fingerprint_mismatch', evidence: result.evidence };
+  if (result.status === 'mismatch') {
+    return lunaModel(result.evidence?.[0]?.accepted)
+      ? { status: 'degraded', reason: 'fingerprint_mismatch', evidence: result.evidence }
+      : { status: 'non_luna', reason: 'other_model', evidence: result.evidence };
+  }
   return { status: 'unsure', reason: result.reason ?? 'unconfirmed', evidence: result.evidence };
 }
 

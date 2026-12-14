@@ -84,6 +84,19 @@ test('a healthy fingerprint does not pause the account', async () => {
   } finally { c.close(); }
 });
 
+test('a non-Luna fingerprint difference does not pause the account', async () => {
+  const c = setup({ scorer: () => ({ accepted: 'gpt-6-astra', candidate: 'gpt-6-astra', score: 0.99, reason: null }) });
+  try {
+    const { runId } = await c.scanner.dispatch({ op: 'start', models: ['gpt-6.1-sol'], threshold: 3 });
+    await c.scanner.idle();
+    const detail = await c.scanner.dispatch({ op: 'details', runId });
+    expect(detail.run).toMatchObject({ status: 'completed', total: 1, counts: { non_luna: 1 } });
+    expect(detail.rows[0]).toMatchObject({ status: 'non_luna', reason: 'other_model' });
+    expect(c.calls.update).toEqual([]);
+    expect(c.store.pauses()).toEqual([]);
+  } finally { c.close(); }
+});
+
 test('a non-529 error is only recorded and never pauses the account', async () => {
   const c = setup();
   try {

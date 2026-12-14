@@ -114,7 +114,7 @@ td.wide { overflow-wrap: anywhere; min-width: 110px }
 .empty { color: var(--muted); padding: 28px 10px; text-align: center }
 .pill, .connection { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 10px; color: var(--muted); background: var(--soft); white-space: nowrap; font-size: 13px; font-weight: 600 }
 .connection::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
-.connection[data-status="connected"], .pill[data-status="healthy"] { color: var(--green); background: var(--green-soft) }
+.connection[data-status="connected"], .pill[data-status="healthy"], .pill[data-status="non_luna"] { color: var(--green); background: var(--green-soft) }
 .pill[data-status="unsure"], .pill[data-status="skipped"], .pill[data-status="pending"] { color: var(--amber); background: var(--amber-soft) }
 .pill[data-status="running"] { color: var(--primary); background: var(--primary-soft) }
 .connection[data-status="unavailable"], .pill[data-status="degraded"], .pill[data-status="failed"], .pill[data-status="cancelled"] { color: var(--red); background: var(--red-soft) }
