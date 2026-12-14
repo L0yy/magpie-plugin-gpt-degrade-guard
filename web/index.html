@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="gpt-degrade-page" content="__PAGE_KEY__">
+  <title>GPT 降智自动停用</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <h1>GPT 降智自动停用</h1>
+      <span id="connection" class="connection" hidden></span>
+      <p id="notice" class="notice" role="status" hidden></p>
+    </header>
+
+    <section class="card" aria-labelledby="manageTitle">
+      <h2 id="manageTitle">管理 Magpie 密钥</h2>
+      <p class="muted">自动停用和重新启用账号需要一把在 Magpie 中授予「管理 Magpie · 仅本机」的网关密钥。密钥只保存在插件私有数据中，保存后不会回显到页面。</p>
+      <p class="muted">Magpie 没有提供让插件自动获取或自行提升管理密钥的接口，这一步需要你在 Magpie 中一次性完成；保存后插件会记住，不会每次再问。如果你之前已经给旧插件配置过 admin-key 或环境变量，插件会自动沿用。</p>
+      <details class="help">
+        <summary>怎么创建这把密钥</summary>
+        <ol class="muted">
+          <li>在 Magpie 打开「网关 → 网关密钥」，新建一把密钥并复制完整值。</li>
+          <li>打开这把密钥所在行的菜单 →「高级」，把「管理 Magpie」设为「仅本机 / From this computer」。</li>
+          <li>确认密钥处于启用状态，然后回到这里粘贴并保存。</li>
+          <li>如果当前版本没有显示网关密钥入口，可以在终端运行 <code>magpie gateway-key add "gpt-degrade-guard-admin"</code> 创建，再用 <code>magpie gateway-key admin &lt;id&gt; local</code> 授予仅本机管理权限；Docker 中请在 <code>docker exec &lt;容器&gt;</code> 后运行。</li>
+        </ol>
+      </details>
+      <div class="toolbar">
+        <label class="field grow">管理 Magpie 的密钥
+          <input id="adminKey" type="password" maxlength="512" placeholder="sk-magpie-key-..." autocomplete="off" spellcheck="false">
+        </label>
+        <button id="saveAdminKey" class="primary" type="button" disabled>保存密钥</button>
+      </div>
+      <p id="manageState" class="muted" role="status">正在读取…</p>
+    </section>
+
+    <section class="card" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">定时检测</h2>
+      <p class="muted">按北京时间运行，检测所有已启用的官方 ChatGPT 订阅账号。定时任务使用保存时勾选的模型；立即检测使用当前勾选的模型和阈值。</p>
+      <div class="toolbar">
+        <label class="field grow">定时任务（五字段 Cron）
+          <input id="cron" type="text" maxlength="128" placeholder="例如 0 */6 * * *；留空关闭" autocomplete="off" spellcheck="false" disabled>
+        </label>
+        <label class="field small">连续 529 次数
+          <input id="threshold" type="number" min="1" max="10" step="1" inputmode="numeric" disabled>
+        </label>
+      </div>
+      <fieldset class="models">
+        <legend>检测模型</legend>
+        <div id="models" class="model-list"></div>
+      </fieldset>
+      <p class="muted">每个账号的检测请求会固定到该账号。指纹与参考一致记为正常；连续 529 或指纹不符记为降智，并自动停用账号 24 小时。暂停中的账号在到期前不再检测。</p>
+      <div class="toolbar">
+        <button id="saveSettings" class="primary" type="button" disabled>保存设置</button>
+        <button id="start" class="accent" type="button" disabled>立即检测</button>
+        <button id="stop" type="button" disabled>停止检测</button>
+      </div>
+      <p id="scheduleState" class="muted" role="status"></p>
+      <p id="runState" class="muted" role="status"></p>
+      <progress id="progress" max="1" value="0" hidden></progress>
+    </section>
+
+    <section class="card" aria-labelledby="pausedTitle">
+      <h2 id="pausedTitle">暂停中的账号</h2>
+      <p class="muted">被自动停用的账号满 24 小时后会自动重新启用；如果仍然异常，后续定时检测会再次停用。你也可以在这里立即启用。</p>
+      <ul id="paused" class="paused-list"></ul>
+      <p id="pausedEmpty" class="muted">目前没有暂停中的账号。</p>
+    </section>
+
+    <section class="card" aria-labelledby="resultsTitle">
+      <h2 id="resultsTitle">检测结果</h2>
+      <div class="toolbar">
+        <label class="field grow">批次 <span class="select-shell"><select id="history" disabled></select></span></label>
+      </div>
+      <p id="resultSummary" class="muted" role="status"></p>
+      <div id="tableRegion" class="table-region" tabindex="0" role="region" aria-label="检测结果列表">
+        <table>
+          <thead><tr><th scope="col">账号</th><th scope="col">模型</th><th scope="col">指纹候选</th><th scope="col">结果</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

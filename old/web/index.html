@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="modeltrace-page" content="__PAGE_KEY__">
+  <title>gpt 降智指纹批检</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <h1>gpt 降智指纹批检</h1>
+      <span id="connection" class="connection" hidden></span>
+      <p id="notice" role="status" class="notice" hidden></p>
+    </header>
+
+    <section class="card" aria-labelledby="scanTitle">
+      <h2 id="scanTitle">批量检测</h2>
+      <p class="muted">仅检测官方 ChatGPT 订阅账号。</p>
+      <div class="toolbar scan-toolbar">
+        <div class="field" id="modelPicker">
+          <span id="modelLabel">验证模型</span>
+          <button class="select-trigger" type="button" id="model" aria-labelledby="modelLabel modelValue" aria-expanded="false" aria-controls="modelOptions" disabled>
+            <span id="modelValue">全部模型</span>
+          </button>
+          <div id="modelOptions" class="picker-menu" role="group" aria-labelledby="modelLabel" hidden></div>
+        </div>
+        <div class="actions scan-actions">
+          <button id="start" class="primary" type="button" disabled>开始检测</button>
+          <button id="recheck" class="accent" type="button" disabled title="检测所有未启用的官方 ChatGPT 订阅账号">复检未启用账号</button>
+          <button id="cancel" type="button" disabled>停止检测</button>
+        </div>
+      </div>
+      <details class="account-picker" open>
+        <summary>检测账号<span id="accountCount" class="muted">正在读取…</span></summary>
+        <div class="account-toolbar">
+          <div id="accountStatus" class="account-status" role="group" aria-label="按启用状态筛选">
+            <button type="button" value="all" aria-pressed="true">全部</button>
+            <button type="button" value="enabled" aria-pressed="false">已启用</button>
+            <button type="button" value="disabled" aria-pressed="false">未启用</button>
+          </div>
+          <div class="account-search">
+            <input id="accountQuery" type="text" placeholder="搜索账号关键词" aria-label="账号关键词" autocomplete="off" spellcheck="false">
+            <button id="clearAccountQuery" class="text-button" type="button" aria-label="清除关键词" hidden>×</button>
+          </div>
+          <button id="resetAccountFilters" type="button" disabled>清除筛选</button>
+        </div>
+        <div class="account-actions">
+          <label class="account-select-all"><input id="allAccounts" type="checkbox" disabled>全选筛选结果</label>
+          <button id="clearAccountSelection" class="text-button" type="button" disabled>清空已选</button>
+        </div>
+        <div id="accountOptions" class="account-list" role="group" aria-label="ChatGPT 账号列表"></div>
+        <p id="accountEmpty" class="muted account-empty" hidden></p>
+        <div class="account-footer">
+          <p id="accountMatches" class="muted" role="status"></p>
+          <nav class="account-pages" aria-label="账号分页">
+            <button id="previousAccounts" type="button" disabled>上一页</button>
+            <span id="accountPage" aria-label="当前页 / 总页数">1 / 1</span>
+            <button id="nextAccounts" type="button" disabled>下一页</button>
+          </nav>
+        </div>
+      </details>
+      <p class="muted account-help">换页和筛选保留已选账号。未启用账号仍可检测，额度已用完的账号不可选择。</p>
+      <p id="estimate" class="muted">正在读取可检测范围…</p>
+      <div class="toolbar">
+        <label class="field">并发账号上限
+          <input id="concurrency" type="number" min="1" max="6" step="1" placeholder="默认 6" disabled>
+        </label>
+        <button id="saveConcurrency" type="button" disabled>保存并发设置</button>
+      </div>
+      <div id="liveScan" class="live-scan" hidden>
+        <div id="liveSummary" class="live-summary" role="status"></div>
+        <progress id="liveBar" aria-label="检测进度"></progress>
+        <ul id="lanes" class="lanes" aria-label="ChatGPT 订阅检测进度"></ul>
+      </div>
+
+      <div class="inspection">
+        <div>
+          <h3>官方 ChatGPT 巡检</h3>
+          <p id="cronHelp" class="muted">填写并保存 Cron 才会自动巡检。巡检仅使用保存时选中的账号和模型。</p>
+        </div>
+        <div class="toolbar">
+          <label class="field">巡检时间（北京时间）
+            <input id="cron" type="text" maxlength="128" placeholder="留空关闭" aria-describedby="cronHelp" autocomplete="off" spellcheck="false" disabled>
+          </label>
+          <button id="saveInspection" type="button" disabled>保存巡检设置</button>
+        </div>
+      </div>
+      <div class="guard-settings">
+        <label class="account-select-all"><input id="lunaGuard" type="checkbox" disabled>启用 Luna 异常复核</label>
+        <p class="muted">由 Magpie Mobile 自用桥接提供异常事件。停用账号需要逐个确认。</p>
+        <p id="guardHistory" class="muted" aria-live="polite"></p>
+        <ul id="guardActions" class="blocked-list"></ul>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="resultsTitle">
+      <div class="results-heading">
+        <h2 id="resultsTitle">检测结果</h2>
+        <div class="toolbar results-toolbar">
+          <label class="field">批次
+            <span class="select-shell"><select id="history"><option value="">暂无记录</option></select></span>
+          </label>
+          <label class="field">结果
+            <span class="select-shell"><select id="status">
+              <option value="all">全部结果</option>
+            </select></span>
+          </label>
+          <div class="actions">
+            <button id="enableOnly" class="primary" type="button" disabled title="启用选中的未降智账号">一键启用</button>
+            <button id="rerun" class="accent" type="button" disabled>二次校验</button>
+            <button id="block" class="danger" type="button" disabled>屏蔽选中账号</button>
+          </div>
+        </div>
+      </div>
+      <p id="progress" class="muted" role="status"></p>
+      <section class="inspection-report" id="inspectionReport" aria-labelledby="reportTitle" hidden>
+        <h3 id="reportTitle">巡检报告</h3>
+        <p id="reportStatus" class="muted" role="status"></p>
+        <p id="reportCounts"></p>
+        <details id="reportDetails" hidden>
+          <summary>查看账号和模型变化</summary>
+          <ul id="reportChanges" class="blocked-list"></ul>
+          <button id="reportMore" type="button" hidden>加载更多变化</button>
+        </details>
+        <button id="reportRetry" type="button" hidden>重新读取报告</button>
+      </section>
+      <p id="selectedCount" class="selection-count" role="status" hidden></p>
+      <div id="tableRegion" tabindex="0" role="region" aria-label="检测结果列表">
+        <table>
+          <thead><tr>
+            <th scope="col"><input id="all" type="checkbox" aria-label="选择当前列表中可操作的结果" disabled></th>
+            <th scope="col">账号</th><th scope="col">预期模型</th><th scope="col">指纹候选</th>
+            <th scope="col">结果</th><th scope="col">操作</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <button id="more" type="button" hidden>加载更多</button>
+    </section>
+
+    <section class="card" id="restoreSection" hidden aria-labelledby="restoreTitle">
+      <h2 id="restoreTitle">已屏蔽账号</h2>
+      <ul id="blocked" class="blocked-list"></ul>
+    </section>
+  </main>
+  <dialog id="confirmAccount" class="card" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle">停用账号</h2>
+    <p id="confirmAccountLabel"></p>
+    <p>停用后，该账号的所有模型将退出正常路由。</p>
+    <div class="toolbar">
+      <button id="skipAccount" type="button" autofocus>取消</button>
+      <button id="stopAccount" class="danger" type="button">确认停用</button>
+    </div>
+  </dialog>
+  <dialog id="confirmEnableOnly" class="card" aria-labelledby="confirmEnableTitle">
+    <h2 id="confirmEnableTitle">一键启用选中账号</h2>
+    <p id="confirmEnableSummary"></p>
+    <p id="confirmEnableDetail" class="muted"></p>
+    <ul id="confirmEnableList" class="confirm-account-list"></ul>
+    <div class="toolbar">
+      <button id="cancelEnableOnly" type="button" autofocus>取消</button>
+      <button id="applyEnableOnly" class="primary" type="button">确认一键启用</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,130 @@
+:root {
+  color-scheme: light;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --canvas: #f4f7fa;
+  --surface: #fff;
+  --soft: #eef3f8;
+  --border: #dce4ef;
+  --control-border: #9eafc3;
+  --text: #121b2d;
+  --muted: #52647d;
+  --primary: #2159e5;
+  --on-primary: #fff;
+  --primary-soft: #e0ebff;
+  --green: #077452;
+  --green-soft: #dcf8ec;
+  --amber: #834900;
+  --amber-soft: #fff0ce;
+  --red: #ac2730;
+  --red-soft: #fce7e9;
+  --shadow: 0 2px 6px #15274608;
+  --control-height: 44px;
+  background: var(--canvas);
+  color: var(--text);
+  accent-color: var(--primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: #0d1523;
+    --surface: #151f2f;
+    --soft: #1d2b3f;
+    --border: #30425a;
+    --control-border: #657b98;
+    --text: #f0f5fd;
+    --muted: #aebcd0;
+    --primary: #8cb3ff;
+    --on-primary: #0f2143;
+    --primary-soft: #203b64;
+    --green: #62dbac;
+    --green-soft: #153b34;
+    --amber: #ffd478;
+    --amber-soft: #44351c;
+    --red: #ffa0a6;
+    --red-soft: #462936;
+    --shadow: 0 2px 6px #070d1670;
+  }
+}
+
+* { box-sizing: border-box }
+body { margin: 0 }
+main { width: min(100%, 1120px); margin-inline: auto; padding: 24px }
+.page-header { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 18px }
+h1, h2, p { margin: 0 }
+h1 { font-size: clamp(23px, 3vw, 29px); line-height: 1.25; letter-spacing: -.02em }
+h2 { font-size: 19px; line-height: 1.35; margin-bottom: 12px }
+.card { padding: 20px; margin: 0 0 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 15px; box-shadow: var(--shadow) }
+.card > * + * { margin-top: 12px }
+.card > h2 { margin-top: 0 }
+.muted { color: var(--muted); font-size: 13px }
+.notice { width: 100%; padding: 9px 13px; border-radius: 9px; background: var(--soft); overflow-wrap: anywhere }
+.help { padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--soft) }
+.help summary { cursor: pointer; color: var(--primary); font-weight: 600 }
+.help ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 4px }
+.help code { font-family: ui-monospace, Menlo, monospace; overflow-wrap: anywhere }
+
+.toolbar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 12px }
+.field { display: grid; gap: 5px; flex: 1 1 220px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 600 }
+.field.grow { flex-grow: 3 }
+.field.small { flex: 0 1 170px }
+input, select, button {
+  font: 600 14px/1.25 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  max-width: 100%; height: var(--control-height); padding: 0 13px;
+  border: 1px solid var(--control-border); border-radius: 9px; background: var(--surface); color: var(--text);
+}
+input[type="number"] { width: 100% }
+input[type="password"], input[type="text"], input[type="number"] { width: 100% }
+select { width: 100%; cursor: pointer }
+.select-shell { display: block }
+button { white-space: nowrap }
+button:not(:disabled), select:not(:disabled) { cursor: pointer }
+button:disabled, select:disabled, input:disabled { opacity: .55 }
+button:hover:not(:disabled) { background: var(--soft) }
+button.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary) }
+button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 90%, var(--surface)) }
+button.accent { color: var(--primary); border-color: var(--primary) }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px }
+
+.models { margin: 0; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 10px }
+.models legend { padding: 0 5px; color: var(--muted); font-size: 13px; font-weight: 600 }
+.model-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 165px), 1fr)); gap: 6px 10px }
+.model-option { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; cursor: pointer }
+.model-option input { flex: 0 0 auto }
+.model-list:empty::after { content: "没有可用模型"; color: var(--muted); font-size: 13px }
+
+progress { width: 100%; height: 8px; appearance: none; border: 0; overflow: hidden; border-radius: 999px; background: var(--border) }
+progress::-webkit-progress-bar { background: var(--border) }
+progress::-webkit-progress-value { background: var(--primary); border-radius: 999px }
+progress::-moz-progress-bar { background: var(--primary); border-radius: 999px }
+
+.paused-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0 }
+.paused-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; overflow-wrap: anywhere }
+.paused-list li + li { border-top: 1px solid var(--border) }
+.paused-list li > span { flex: 1 1 auto; min-width: 0 }
+.paused-list button { height: 36px; flex: 0 0 auto }
+
+.table-region { overflow: auto; border: 1px solid var(--border); border-radius: 10px }
+table { width: 100%; border-collapse: collapse; text-align: left }
+th, td { padding: 10px 11px; border-bottom: 1px solid var(--border); vertical-align: middle }
+th { background: var(--soft); color: var(--muted); font-size: 13px; white-space: nowrap }
+tr:last-child td { border-bottom: 0 }
+td.wide { overflow-wrap: anywhere; min-width: 110px }
+.sub { display: block; color: var(--muted); font-size: 12px; font-weight: 400 }
+.empty { color: var(--muted); padding: 28px 10px; text-align: center }
+.pill, .connection { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 10px; color: var(--muted); background: var(--soft); white-space: nowrap; font-size: 13px; font-weight: 600 }
+.connection::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
+.connection[data-status="connected"], .pill[data-status="healthy"] { color: var(--green); background: var(--green-soft) }
+.pill[data-status="unsure"], .pill[data-status="skipped"], .pill[data-status="pending"] { color: var(--amber); background: var(--amber-soft) }
+.pill[data-status="running"] { color: var(--primary); background: var(--primary-soft) }
+.connection[data-status="unavailable"], .pill[data-status="degraded"], .pill[data-status="failed"], .pill[data-status="cancelled"] { color: var(--red); background: var(--red-soft) }
+[hidden] { display: none !important }
+
+@media (max-width: 620px) {
+  main { padding: 12px }
+  .card { padding: 14px }
+  .field, .field.small { flex: 1 1 140px }
+  .toolbar button { flex: 1 1 auto }
+  .paused-list li { flex-direction: column; align-items: flex-start }
+  table { min-width: 560px }
+}

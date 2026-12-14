@@ -1,0 +1,47 @@
+{
+  "name": "magpie-plugin-gpt-degrade-guard",
+  "version": "0.1.0",
+  "description": "Scheduled GPT degradation checks for official ChatGPT subscriptions, with automatic one-day account pauses.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/L0yy/magpie-plugin-gpt-degrade-guard.git"
+  },
+  "keywords": [
+    "magpie-plugin",
+    "magpie-page",
+    "model-fingerprint",
+    "degradation"
+  ],
+  "files": [
+    "src/",
+    "boot/",
+    "web/",
+    "vendor/"
+  ],
+  "scripts": {
+    "test": "bun test"
+  },
+  "magpie": {
+    "page": {
+      "title": "GPT 降智自动停用",
+      "titles": {
+        "zh": "GPT 降智自动停用",
+        "zh-TW": "GPT 降智自動停用"
+      },
+      "file": "boot/index.html",
+      "service": {
+        "port": 45677,
+        "option": "port"
+      }
+    },
+    "options": {
+      "port": 45677
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
