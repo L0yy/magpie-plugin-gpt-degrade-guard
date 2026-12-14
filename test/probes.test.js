@@ -17,10 +17,10 @@ test('bundled reference matches its origin and valid three-challenge scoring', (
   expect(sample('explanation, 2, 3', 330)).toBeNull();
   expect(sample('356, 1', 330)).toBeNull();
   expect(score(generated.map(question => sample(output(question), question.expected_count)))).toHaveProperty('score');
-  expect(outcome('gpt-6-luna', accepted('gpt-6-sol'))).toBeNull();
-  expect(outcome('gpt-6-luna', accepted('gpt-6-sol'), accepted('gpt-6-sol')).status).toBe('mismatch');
-  expect(outcome('gpt-6-luna', accepted('gpt-6-sol'), accepted('gpt-6-luna')).status).toBe('review');
-  expect(outcome('gpt-6.1-sol', accepted('gpt-6-astra'), accepted('gpt-6-astra')).status).toBe('review');
+  expect(outcome('gpt-6-luna', accepted('gpt-6-sol')).status).toBe('mismatch');
+  expect(outcome('gpt-6.1-sol', accepted('gpt-6-astra')).status).toBe('mismatch');
+  expect(outcome('gpt-6-luna', accepted('gpt-6-luna')).status).toBe('match');
+  expect(outcome('gpt-6-luna', { accepted: null, candidate: null, score: 0, reason: 'unattributed' }).status).toBe('review');
 });
 
 test('Luna models are not offered as detection targets', () => {

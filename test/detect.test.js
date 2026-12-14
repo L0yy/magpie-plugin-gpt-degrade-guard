@@ -43,20 +43,25 @@ test('two successes followed by three consecutive 529 responses still degrade', 
   expect(calls).toBe(5);
 });
 
-test('a confirmed fingerprint mismatch degrades the account after the confirming round', async () => {
+test('a first-round fingerprint mismatch degrades the account without a confirming round', async () => {
   let calls = 0;
   const result = await detectModel({ target, threshold: 3, scorer: () => accepted('gpt-6-luna'), probe: async (_, question) => {
     calls += 1;
     return output(question);
   } });
   expect(result).toMatchObject({ status: 'degraded', reason: 'fingerprint_mismatch' });
-  expect(result.evidence).toHaveLength(2);
-  expect(calls).toBe(6);
+  expect(result.evidence).toHaveLength(1);
+  expect(calls).toBe(3);
 });
 
-test('the near pair stays inconclusive instead of degrading', async () => {
+test('a first-round near model is also degraded', async () => {
   const result = await detectModel({ target, threshold: 3, scorer: () => accepted('gpt-6-astra'), probe: async (_, question) => output(question) });
-  expect(result).toMatchObject({ status: 'unsure', reason: 'repeat_unconfirmed' });
+  expect(result).toMatchObject({ status: 'degraded', reason: 'fingerprint_mismatch' });
+});
+
+test('a round without an accepted model stays inconclusive', async () => {
+  const result = await detectModel({ target, threshold: 3, scorer: () => ({ accepted: null, candidate: null, score: 0.2, reason: 'unattributed' }), probe: async (_, question) => output(question) });
+  expect(result).toMatchObject({ status: 'unsure', reason: 'unattributed' });
 });
 
 test('errors other than 529 fail the check without degrading', async () => {

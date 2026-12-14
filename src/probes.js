@@ -50,14 +50,8 @@ export function score(samples) {
   };
 }
 
-export function outcome(expected, first, second) {
+export function outcome(expected, first) {
   if (first.accepted === expected) return { status: 'match', evidence: [first] };
   if (!first.accepted) return { status: 'review', reason: first.reason ?? 'unattributed', evidence: [first] };
-  if (!second) return null;
-  const evidence = [first, second];
-  const closePair = ['gpt-6.1-sol', 'gpt-6-astra'];
-  if (first.accepted === second.accepted && !(closePair.includes(expected) && closePair.includes(first.accepted))) {
-    return { status: 'mismatch', evidence };
-  }
-  return { status: 'review', reason: 'repeat_unconfirmed', evidence };
+  return { status: 'mismatch', evidence: [first] };
 }
