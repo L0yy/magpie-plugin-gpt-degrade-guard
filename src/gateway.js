@@ -28,7 +28,7 @@ function retryTime(header) {
   return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : 2_000;
 }
 
-export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTimeout = 120_000 }) {
+export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTimeout = 360_000 }) {
   const origin = loopback(url);
   const keyShape = /^[\x21-\x7e]{12,512}$/;
   let manageKey = adminKey ?? '';
