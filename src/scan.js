@@ -92,11 +92,12 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
     return store.pauseOf(account.accountId);
   }
 
-  async function runBatch(id, { models, threshold }, signal, batch) {
+  async function runBatch(id, { models, threshold, accountIds }, signal, batch) {
     const accounts = await gateway.accounts('codex', true, signal);
     const paused = new Set(store.pauses().map(record => record.accountId));
     const selected = models.map(model => model.toLowerCase());
-    const eligible = accounts.filter(account => officialAccount(account) && account.enabled && !paused.has(account.accountId));
+    const eligible = accounts.filter(account => officialAccount(account) && account.enabled &&
+      !paused.has(account.accountId) && (!accountIds || accountIds.has(account.accountId)));
     const planned = [];
     for (const account of eligible) {
       for (const model of selected) {
@@ -146,7 +147,7 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
     return { targets: planned.length };
   }
 
-  function start({ origin, slot, models, threshold }) {
+  function start({ origin, slot, models, threshold, accountIds }) {
     if (active || maintaining) throw new ProbeError('run_busy');
     if (!models?.length) throw new ProbeError('invalid_models');
     const id = randomUUID();
@@ -156,7 +157,7 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
     const batch = active = { id, origin, controller, running: new Set(), done: null };
     async function work() {
       try {
-        const { targets } = await runBatch(id, { models, threshold }, signal, batch);
+        const { targets } = await runBatch(id, { models, threshold, accountIds }, signal, batch);
         store.finish(id, signal.aborted ? 'cancelled' : 'completed', signal.aborted ? 'cancelled' : targets ? null : 'no_targets', now());
       } catch (error) {
         store.finish(id, signal.aborted ? 'cancelled' : 'failed', signal.aborted ? 'cancelled' : errorCode(error), now());
@@ -169,9 +170,10 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
 
   async function maintainPauses() {
     const records = store.pauses();
-    if (!records.length) return;
+    if (!records.length) return [];
     const accounts = (await gateway.accounts('codex', false)).filter(officialAccount);
     const byId = new Map(accounts.map(account => [account.accountId, account]));
+    const restored = [];
     for (const record of records) {
       const current = byId.get(record.accountId);
       if (!current) { store.removePause(record.accountId); continue; }
@@ -203,11 +205,13 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
         try {
           await gateway.update(current, true);
           store.removePause(record.accountId);
+          restored.push(record);
         } catch (error) {
           store.setPause(record.accountId, { lastError: errorCode(error), updatedAt: now() });
         }
       }
     }
+    return restored;
   }
 
   async function tick() {
@@ -215,17 +219,26 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
     maintaining = true;
     let due = null;
     try {
-      try { await maintainPauses(); } catch { return; }
+      let restored;
+      try { restored = await maintainPauses(); } catch { return; }
       const current = settings();
-      if (active || !current.cron || typeof current.enabledAt !== 'number' || !current.models.length) return;
-      const last = store.lastSlot();
-      const since = last ? Math.max(current.enabledAt, Date.parse(last) + 60_000) : current.enabledAt;
-      const slot = currentSlot(now(), current.cron, since);
-      if (slot) due = { slot, models: current.models, threshold: current.threshold };
+      if (restored.length) {
+        const models = current.models.length ? current.models
+          : [...new Set(restored.map(record => expectedModel(record.model)).filter(Boolean))];
+        if (models.length) {
+          due = { origin: 'restored', slot: null, models, threshold: current.threshold,
+            accountIds: new Set(restored.map(record => record.accountId)) };
+        }
+      } else if (current.cron && typeof current.enabledAt === 'number' && current.models.length) {
+        const last = store.lastSlot();
+        const since = last ? Math.max(current.enabledAt, Date.parse(last) + 60_000) : current.enabledAt;
+        const slot = currentSlot(now(), current.cron, since);
+        if (slot) due = { origin: 'scheduled', slot, models: current.models, threshold: current.threshold };
+      }
     } finally {
       maintaining = false;
     }
-    if (due) start({ origin: 'scheduled', ...due });
+    if (due) start(due);
   }
 
   async function enableAccount(input) {

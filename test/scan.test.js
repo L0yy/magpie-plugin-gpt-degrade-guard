@@ -71,6 +71,54 @@ test('a confirmed 529 pause is skipped, then restored automatically after 24 hou
   } finally { c.close(); }
 });
 
+test('a restored account is rechecked immediately and paused again for another day if still degraded', async () => {
+  const c = setup({ initial: [account('a'), account('b')] });
+  try {
+    const accountId = c.list[0].accountId;
+    c.setProbe((target, question) => target.accountId === accountId ? overloaded() : output(question));
+    await c.scanner.dispatch({ op: 'start', models: ['gpt-6.1-sol'], threshold: 3 });
+    await c.scanner.idle();
+    expect(c.store.pauses()).toMatchObject([{ accountId, status: 'paused', reason: 'http_529' }]);
+    expect(c.calls.probe.filter(call => call.accountId === accountId)).toHaveLength(3);
+
+    c.advance(24 * 60 * 60 * 1000);
+    await c.scanner.tick();
+    await c.scanner.idle();
+    expect(c.calls.update).toEqual([{ accountId, on: false }, { accountId, on: true }, { accountId, on: false }]);
+    expect(c.enabled.get(accountId)).toBe(false);
+    expect(c.store.pauses()).toMatchObject([{
+      accountId, status: 'paused', reason: 'http_529', detectedAt: Date.parse('2026-12-15T10:00:00+08:00'),
+      expiresAt: Date.parse('2026-12-16T10:00:00+08:00'),
+    }]);
+    expect(c.calls.probe.filter(call => call.accountId === accountId)).toHaveLength(6);
+    expect(c.calls.probe.filter(call => call.accountId === c.list[1].accountId)).toHaveLength(3);
+    const history = c.store.history();
+    expect(history[0]).toMatchObject({ origin: 'restored', status: 'completed', total: 1, counts: { degraded: 1 } });
+    expect(history[1]).toMatchObject({ origin: 'manual', counts: { healthy: 1, degraded: 1 } });
+  } finally { c.close(); }
+});
+
+test('a restored account that is healthy again stays enabled and is not paused again', async () => {
+  const c = setup();
+  try {
+    const accountId = c.list[0].accountId;
+    c.setProbe(overloaded);
+    await c.scanner.dispatch({ op: 'start', models: ['gpt-6.1-sol'], threshold: 3 });
+    await c.scanner.idle();
+    expect(c.store.pauses()).toMatchObject([{ accountId, status: 'paused' }]);
+
+    c.setProbe((_, question) => output(question));
+    c.advance(24 * 60 * 60 * 1000);
+    await c.scanner.tick();
+    await c.scanner.idle();
+    expect(c.calls.update).toEqual([{ accountId, on: false }, { accountId, on: true }]);
+    expect(c.enabled.get(accountId)).toBe(true);
+    expect(c.store.pauses()).toEqual([]);
+    expect(c.calls.probe).toHaveLength(6);
+    expect(c.store.history()[0]).toMatchObject({ origin: 'restored', status: 'completed', total: 1, counts: { healthy: 1 } });
+  } finally { c.close(); }
+});
+
 test('a healthy fingerprint does not pause the account', async () => {
   const c = setup();
   try {

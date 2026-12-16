@@ -211,7 +211,8 @@ function renderHistory(history) {
       select.replaceChildren(...history.map(run => {
         const option = document.createElement('option');
         option.value = run.id;
-        const parts = [formatTime(run.startedAt), run.origin === 'scheduled' ? '定时' : '手动', label(runLabels, run.status) || run.status];
+        const origin = run.origin === 'scheduled' ? '定时' : run.origin === 'restored' ? '恢复后复检' : '手动';
+        const parts = [formatTime(run.startedAt), origin, label(runLabels, run.status) || run.status];
         if (run.total) parts.push(`共 ${run.total}`);
         if (run.counts?.degraded) parts.push(`降智 ${run.counts.degraded}`);
         option.textContent = parts.join(' · ');
