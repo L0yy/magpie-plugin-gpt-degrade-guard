@@ -35,8 +35,10 @@ export function challenges() {
   }));
 }
 
+export const minimumSample = expected => expected ? Math.max(80, Math.ceil(expected * 0.55)) : 80;
+
 export function sample(text, expected_count) {
-  if (parseNumbers(text).length < Math.max(80, Math.ceil(expected_count * 0.55))) return null;
+  if (parseNumbers(text).length < minimumSample(expected_count)) return null;
   return { text, expected_count };
 }
 

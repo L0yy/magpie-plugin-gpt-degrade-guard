@@ -4,6 +4,15 @@ import { createGateway, ProbeError } from '../src/gateway.js';
 
 const pin = 'codex/acct1';
 const accountId = createHmac('sha256', 'secret').update(pin).digest('base64url');
+const encoder = new TextEncoder();
+const sseEvent = content => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`;
+const streamed = (chunks, onCancel) => new Response(new ReadableStream({
+  start(controller) {
+    for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+    controller.close();
+  },
+  cancel() { onCancel?.(); },
+}), { headers: { 'Content-Type': 'text/event-stream' } });
 const upstream = (on, models = true) => ({
   provider: 'codex', id: 'acct1', pin, kind: 'account', user: 'me@example.com', label: 'me@example.com', on,
   ...(models ? { models: [{ id: 'gpt-6.1-sol', reasoning_levels: ['low', 'high'] }, 'gpt-6.2-sol'] } : {}),
@@ -36,9 +45,97 @@ test('probe pins the account, returns the completion and preserves a 529 status'
   expect(call.url).toEndWith('/v1/chat/completions');
   expect(call.options.headers['X-Magpie-Account']).toBe(pin);
   expect(JSON.parse(call.options.body).model).toBe('codex/gpt-6.1-sol');
+  expect(call.options.timeout).toBe(0);
   await expect(gateway.probe(target, { prompt: 'question', expected_count: 3 })).resolves.toBe('1, 2, 3');
   status = 529;
   await expect(gateway.probe(target, { prompt: 'question', expected_count: 3 })).rejects.toMatchObject({ code: 'overloaded', httpStatus: 529 });
+});
+
+test('a transient gateway connection failure is retried for account lists and probes', async () => {
+  let accountCalls = 0;
+  let probeCalls = 0;
+  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', fetcher: async url => {
+    if (url.includes('/v1/magpie/accounts')) {
+      accountCalls += 1;
+      if (accountCalls === 1) throw new TypeError('The socket connection was closed unexpectedly.');
+      return Response.json({ data: [upstream(true)] });
+    }
+    probeCalls += 1;
+    if (probeCalls === 1) throw new TypeError('The socket connection was closed unexpectedly.');
+    return Response.json({ id: 'chatcmpl-1', choices: [{ finish_reason: 'stop', message: { content: '1, 2, 3' } }] });
+  } });
+  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
+  expect(await gateway.accounts('codex', false)).toHaveLength(1);
+  expect(accountCalls).toBe(2);
+  expect(await gateway.probe(target, { prompt: 'question', expected_count: 3 })).toBe('1, 2, 3');
+  expect(probeCalls).toBe(2);
+});
+
+test('a streamed probe concatenates deltas and asks the gateway to stream', async () => {
+  let body;
+  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', fetcher: async (url, options) => {
+    body = JSON.parse(options.body);
+    return streamed([sseEvent('1, 2, '), sseEvent('3'), 'data: [DONE]\n\n']);
+  } });
+  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
+  expect(await gateway.probe(target, { prompt: 'question', expected_count: 100 })).toBe('1, 2, 3');
+  expect(body.stream).toBe(true);
+});
+
+test('a streamed probe keeps reading until the response finishes even after enough numbers arrive', async () => {
+  const numbers = count => Array.from({ length: count }, (_, index) => index % 355 + 1).join(', ');
+  const first = numbers(100) + ', ';
+  const second = numbers(100) + ', ';
+  const third = numbers(100);
+  let cancelled = false;
+  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', fetcher: async () =>
+    streamed([sseEvent(first), sseEvent(second), sseEvent(third)], () => { cancelled = true; }) });
+  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
+  const result = await gateway.probe(target, { prompt: 'question', expected_count: 330 });
+  expect(result).toBe(first + second + third);
+  expect(cancelled).toBe(false);
+});
+
+test('a streamed probe keeps the partial output when the probe deadline expires', async () => {
+  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', probeTimeout: 40, fetcher: async () =>
+    new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(sseEvent('10, 20, 30, ')));
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } }) });
+  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
+  // A real socket keeps the runtime alive while waiting; this in-memory stream needs a timer.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    expect(await gateway.probe(target, { prompt: 'question', expected_count: 330 })).toBe('10, 20, 30, ');
+  } finally { clearInterval(keepAlive); }
+});
+
+test('a streamed probe returns enough partial output at the deadline for the fingerprint to judge', async () => {
+  const numbers = Array.from({ length: 200 }, (_, index) => index % 355 + 1).join(', ');
+  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', probeTimeout: 40, fetcher: async () =>
+    new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(sseEvent(numbers)));
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } }) });
+  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    expect(await gateway.probe(target, { prompt: 'question', expected_count: 330 })).toBe(numbers);
+  } finally { clearInterval(keepAlive); }
+});
+
+test('persistent gateway connection failures give up after the retries', async () => {
+  let calls = 0;
+  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', fetcher: async () => {
+    calls += 1;
+    throw new TypeError('The socket connection was closed unexpectedly.');
+  } });
+  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
+  await expect(gateway.probe(target, { prompt: 'question', expected_count: 3 }))
+    .rejects.toMatchObject({ code: 'gateway_unavailable' });
+  expect(calls).toBe(3);
 });
 
 test('admin key is optional at runtime and update verifies the readback', async () => {

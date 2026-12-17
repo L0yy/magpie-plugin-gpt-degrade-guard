@@ -28,7 +28,29 @@ function retryTime(header) {
   return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : 2_000;
 }
 
-export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTimeout = 360_000 }) {
+function responseError(response) {
+  const code = response.status === 529 ? 'overloaded' : response.status === 429 ? 'rate_limited'
+    : [401, 403].includes(response.status) ? 'forbidden' : response.status >= 500 ? 'upstream_error' : 'request_rejected';
+  return new ProbeError(code, response.status, response.status === 429 ? retryTime(response.headers.get('retry-after')) : undefined);
+}
+
+function contentText(content) {
+  return typeof content === 'string' ? content : Array.isArray(content) ?
+    content.filter(item => item?.type === 'text' && typeof item.text === 'string').map(item => item.text).join('') : '';
+}
+
+const pause = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) { reject(new ProbeError('cancelled')); return; }
+  const timer = setTimeout(() => { cleanup(); resolve(); }, ms);
+  const onAbort = () => { cleanup(); reject(new ProbeError('cancelled')); };
+  function cleanup() {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  signal?.addEventListener('abort', onAbort, { once: true });
+});
+
+export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTimeout = 360_000, networkRetries = 2 }) {
   const origin = loopback(url);
   const keyShape = /^[\x21-\x7e]{12,512}$/;
   let manageKey = adminKey ?? '';
@@ -41,18 +63,31 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
       response = await fetcher(origin + path, { method: body === undefined ? 'GET' : 'POST',
         headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
-        proxy: false, redirect: 'error', signal: signal ? AbortSignal.any([stop, signal]) : stop });
+        proxy: false, redirect: 'error', signal: signal ? AbortSignal.any([stop, signal]) : stop,
+        // Bun's default 300-second socket idle timeout would otherwise abort a
+        // slow non-streaming probe before `stop`, and that abort is reported as
+        // gateway_unavailable instead of timeout. Our own signal controls it.
+        timeout: 0 });
     } catch {
       throw new ProbeError(signal?.aborted ? 'cancelled' : stop.aborted ? 'timeout' : 'gateway_unavailable');
     }
-    if (!response.ok) {
-      const code = response.status === 529 ? 'overloaded' : response.status === 429 ? 'rate_limited'
-        : [401, 403].includes(response.status) ? 'forbidden' : response.status >= 500 ? 'upstream_error' : 'request_rejected';
-      throw new ProbeError(code, response.status, response.status === 429 ? retryTime(response.headers.get('retry-after')) : undefined);
-    }
+    if (!response.ok) throw responseError(response);
     if (response.status === 204) return {};
     try { return await response.json(); }
     catch { throw new ProbeError(signal?.aborted ? 'cancelled' : stop.aborted ? 'timeout' : 'invalid_response'); }
+  }
+
+  async function retrying(operation, signal, probe = false) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (!(error instanceof ProbeError) || error.code === 'cancelled' || signal?.aborted) throw error;
+        if (probe) error.probe = true;
+        if (error.code !== 'gateway_unavailable' || attempt >= networkRetries) throw error;
+        await pause(250 * 2 ** attempt, signal);
+      }
+    }
   }
 
   async function accounts(provider, withModels = true, signal) {
@@ -60,7 +95,7 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
     const query = new URLSearchParams();
     if (withModels) query.set('models', 'full');
     if (provider) query.set('provider', provider);
-    const response = await request(`/v1/magpie/accounts?${query}`, { signal });
+    const response = await retrying(() => request(`/v1/magpie/accounts?${query}`, { signal }), signal);
     if (!Array.isArray(response?.data)) throw new ProbeError('invalid_catalog');
     const counts = new Map();
     const rows = response.data.flatMap(item => {
@@ -86,28 +121,105 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
     return rows.filter(item => counts.get(item.accountId) === 1);
   }
 
-  async function probe(target, challenge, signal) {
+  async function probeOnce(target, challenge, signal) {
+    const stop = AbortSignal.timeout(probeTimeout);
+    const combined = signal ? AbortSignal.any([stop, signal]) : stop;
     let response;
     try {
-      response = await request('/v1/chat/completions', {
-        body: { model: target.model, messages: [{ role: 'user', content: challenge.prompt }], max_tokens: 4096, stream: false,
-          ...(target.lowEffort?.has(target.model) ? { reasoning_effort: 'low' } : {}) },
-        headers: { 'User-Agent': 'Magpie-GPT-Degrade-Guard', 'X-Magpie-Account': target.pin },
-        timeout: probeTimeout, signal,
+      response = await fetcher(origin + '/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Magpie-GPT-Degrade-Guard', 'X-Magpie-Account': target.pin },
+        body: JSON.stringify({ model: target.model, messages: [{ role: 'user', content: challenge.prompt }], max_tokens: 4096,
+          stream: true, ...(target.lowEffort?.has(target.model) ? { reasoning_effort: 'low' } : {}) }),
+        proxy: false, redirect: 'error', signal: combined, timeout: 0,
       });
-      if (response?.error || !response?.choices?.[0]) throw new ProbeError('invalid_response');
-    } catch (error) {
-      if (!(error instanceof ProbeError) || error.code === 'cancelled' || signal?.aborted) throw error;
-      error.probe = true;
-      throw error;
+    } catch {
+      if (signal?.aborted) throw new ProbeError('cancelled');
+      if (stop.aborted) return '';
+      throw new ProbeError('gateway_unavailable');
     }
-    const choice = response.choices[0];
-    if (choice?.message?.refusal || choice?.finish_reason !== 'stop') throw new ProbeError('invalid_sample');
-    const content = choice.message?.content;
-    const output = typeof content === 'string' ? content : Array.isArray(content) ?
-      content.filter(item => item?.type === 'text' && typeof item.text === 'string').map(item => item.text).join('') : '';
-    if (!output || output.length > 16_000) throw new ProbeError('invalid_sample');
-    return output;
+    if (!response.ok) throw responseError(response);
+    if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+      let data;
+      try { data = await response.json(); }
+      catch {
+        if (signal?.aborted) throw new ProbeError('cancelled');
+        if (stop.aborted) return '';
+        throw new ProbeError('invalid_response');
+      }
+      if (data?.error || !data?.choices?.[0]) throw new ProbeError('invalid_response');
+      const output = contentText(data.choices[0].message?.content);
+      if (output.length > 16_000) throw new ProbeError('invalid_sample');
+      return output;
+    }
+    if (!response.body) throw new ProbeError('invalid_response');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let text = '';
+    let finishReason = null;
+    let sawEvent = false;
+    let truncated = false;
+    const onAbort = () => { reader.cancel().catch(() => {}); };
+    combined.addEventListener('abort', onAbort, { once: true });
+    if (combined.aborted) onAbort();
+    try {
+      for (;;) {
+        let chunk;
+        try { chunk = await reader.read(); }
+        catch {
+          if (signal?.aborted) throw new ProbeError('cancelled');
+          if (!stop.aborted && !text) throw new ProbeError('gateway_unavailable');
+          truncated = true;
+          break;
+        }
+        if (chunk.done) {
+          buffer += decoder.decode();
+          if (buffer && !buffer.endsWith('\n')) buffer += '\n';
+        } else {
+          buffer += decoder.decode(chunk.value, { stream: true });
+        }
+        let finished = false;
+        for (;;) {
+          const newline = buffer.indexOf('\n');
+          if (newline < 0) break;
+          const line = buffer.slice(0, newline).replace(/\r$/, '');
+          buffer = buffer.slice(newline + 1);
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload) continue;
+          if (payload === '[DONE]') {
+            sawEvent = true;
+            if (!finishReason) finishReason = 'stop';
+            finished = true;
+            break;
+          }
+          let event;
+          try { event = JSON.parse(payload); } catch { throw new ProbeError('invalid_response'); }
+          sawEvent = true;
+          if (event?.error) throw new ProbeError('invalid_response');
+          const choice = event?.choices?.[0];
+          if (!choice) continue;
+          const part = choice.delta ?? choice.message;
+          if (part?.content != null) text += contentText(part.content);
+          if (choice.finish_reason) finishReason = choice.finish_reason;
+          if (text.length > 16_000) throw new ProbeError('invalid_sample');
+          if (finishReason) { finished = true; break; }
+        }
+        if (finished || chunk.done) break;
+      }
+    } finally {
+      combined.removeEventListener('abort', onAbort);
+      try { await reader.cancel(); } catch { /* The stream may already be closed or aborted. */ }
+    }
+    if (signal?.aborted) throw new ProbeError('cancelled');
+    if (!sawEvent && !truncated && !finishReason && !stop.aborted) throw new ProbeError('invalid_response');
+    if (text.length > 16_000) throw new ProbeError('invalid_sample');
+    return text;
+  }
+
+  function probe(target, challenge, signal) {
+    return retrying(() => probeOnce(target, challenge, signal), signal, true);
   }
 
   async function update(account, enabled) {

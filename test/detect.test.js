@@ -71,6 +71,11 @@ test('errors other than 529 fail the check without degrading', async () => {
   expect(result).toMatchObject({ status: 'failed', reason: 'timeout' });
 });
 
+test('a truncated answer with too few numbers stays inconclusive', async () => {
+  const result = await detectModel({ target, threshold: 3, probe: async () => '1, 2, 3' });
+  expect(result).toMatchObject({ status: 'unsure', reason: 'invalid_sample' });
+});
+
 test('an aborted check is cancelled', async () => {
   const controller = new AbortController();
   const result = await detectModel({ target, threshold: 3, signal: controller.signal, probe: async () => { controller.abort(); throw new ProbeError('cancelled'); } });
