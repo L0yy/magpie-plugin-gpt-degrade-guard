@@ -1,0 +1,36 @@
+{
+  "repository": "https://github.com/wangchao0708/TraceOne",
+  "commit": "b0e0649a5032902d3656e17bc3977d5412bade2d",
+  "normalization": "UTF-8 LF",
+  "examples": "data/public/confirmation-astra63-v1.jsonl",
+  "files": [
+    {
+      "local": "astra63-v1.json",
+      "sha256": "c15938e8fb7461b0344561ec3e671f8f1e8c2c7c2896b44831c9c20aaf62610a"
+    },
+    {
+      "local": "LICENSE",
+      "sha256": "1bd7f31c61e7d7b5d627351a206b6b6f7e5c10245431d3abed7dec80add4421e"
+    },
+    {
+      "local": "ModelTrace-LICENSE",
+      "sha256": "238afb57e498990742f84b9ce6167b4e256ac06104a9938ce953bc41c14bea51"
+    },
+    {
+      "local": "NOTICE.md",
+      "sha256": "9e337859b9b7cb08d4eaf4bdb8ea4e0562199f135aca43ba9eb13e56a24ec35c"
+    },
+    {
+      "local": "pairs48-prompt.js",
+      "sha256": "4a7a880a9207cac991ad01dd5b7c7a11b1fea5552a73802f5d3e70d44908ba45"
+    },
+    {
+      "local": "pairs48-v1.json",
+      "sha256": "d9bfe53e0b70fb0da7567c06d4f226144e066d980c3cfc0a3dd61f0f36543d84"
+    },
+    {
+      "local": "pairs48.js",
+      "sha256": "39b82642293d8ab072fae4b397c42804f8fc840c7f102862155a6619c78415b1"
+    }
+  ]
+}

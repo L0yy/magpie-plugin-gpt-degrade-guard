@@ -54,7 +54,7 @@
         <legend>检测模型</legend>
         <div id="models" class="model-list"></div>
       </fieldset>
-      <p class="muted">每个账号的检测请求会固定到该账号。指纹与参考一致记为正常；第一轮指纹指向 Luna 模型，或连续 529 达到设定次数，才记为降智并自动停用账号 24 小时。指向其他模型（包括近似模型）记为未降智，不会停用。暂停中的账号在到期前不再检测。检测会同时处理最多 5 个账号；请求超时、限流等会显示为「检测失败」，不会自动停用账号。</p>
+      <p class="muted">每个账号每个模型先用 TraceOne 检测一次。未确认或指向 Luna 时，用 ModelTrace 的 180 个数字复核一次。两种指纹均确认 Luna，或连续 529 达到设定次数，停用账号 24 小时。仅 529 会重试，超时和限流直接结束。</p>
       <div class="toolbar">
         <button id="saveSettings" class="primary" type="button" disabled>保存设置</button>
         <button id="start" class="accent" type="button" disabled>立即检测</button>

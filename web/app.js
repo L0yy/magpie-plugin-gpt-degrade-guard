@@ -4,14 +4,16 @@ const format = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dat
 
 const runLabels = { running: '检测中', completed: '已完成', failed: '检测失败', cancelled: '已停止' };
 const rowLabels = {
-  pending: '排队中', running: '检测中', healthy: '正常', non_luna: '未降智', degraded: '降智', unsure: '证据不足',
+  pending: '排队中', running: '检测中', healthy: '正常', non_luna: '未降智', degraded: '降智', unsure: '指纹未确认',
   failed: '检测失败', skipped: '已跳过', cancelled: '已取消',
 };
 const reasonLabels = {
+  trace_unknown: '未识别', confirmed_luna: '两种指纹均确认 Luna', unconfirmed_luna: '仅一种指纹指向 Luna',
+  stream_interrupted: '响应流中断', invalid_models: '模型不支持',
   http_529: '连续 529', fingerprint_mismatch: '指纹不符', invalid_sample: '有效样本不足',
   probe_limit: '探测次数达到上限', unconfirmed: '未确认', repeat_unconfirmed: '复测未确认差异',
   insufficient_margin_over_rival: '近似候选难区分', below_absolute_probability_floor: '相似度不足',
-  outside_library_or_incompatible: '库外或条件不兼容', unattributed: '未归因', scoring_error: '打分失败',
+  outside_library_or_incompatible: '候选与未知来源区分度不足', unattributed: '未归因', scoring_error: '打分失败',
   account_paused: '账号已暂停', cancelled: '已停止', host_restarted: 'Magpie 已重启',
   no_targets: '没有可检测的账号', incomplete: '未处理完', timeout: '请求超时', rate_limited: '请求限流',
   other_model: '其他模型（非 Luna）',
@@ -261,7 +263,7 @@ function renderRows(data) {
   const counts = run.counts ?? {};
   const summary = [label(runLabels, run.status) || run.status];
   if (run.total) summary.push(`共 ${run.total}`);
-  for (const [key, name] of [['healthy', '正常'], ['non_luna', '未降智'], ['degraded', '降智'], ['unsure', '证据不足'], ['failed', '失败'], ['skipped', '跳过'], ['running', '检测中'], ['pending', '排队中'], ['cancelled', '已取消']]) {
+  for (const [key, name] of [['healthy', '正常'], ['non_luna', '未降智'], ['degraded', '降智'], ['unsure', '指纹未确认'], ['failed', '失败'], ['skipped', '跳过'], ['running', '检测中'], ['pending', '排队中'], ['cancelled', '已取消']]) {
     if (counts[key]) summary.push(`${name} ${counts[key]}`);
   }
   if (run.reason) summary.push(label(reasonLabels, run.reason));
@@ -280,17 +282,28 @@ function renderRows(data) {
     model.textContent = entry.expected ?? entry.model ?? '—';
     model.className = 'wide';
     if (entry.model && entry.model !== entry.expected) model.title = entry.model;
-    const evidence = entry.evidence?.at(-1);
-    const candidate = evidence?.accepted ?? evidence?.candidate ?? '—';
-    const score = typeof evidence?.score === 'number' ? `评分 ${(evidence.score * 100).toFixed(1)}%` : '';
+    const rounds = entry.evidence ?? [];
     const printed = row.insertCell();
-    printed.textContent = candidate;
-    if (score) {
-      const detail = document.createElement('span');
-      detail.className = 'sub'; detail.textContent = score;
-      printed.append(detail);
-    }
     printed.className = 'wide';
+    if (!rounds.length) printed.textContent = '—';
+    rounds.forEach(item => {
+      const title = document.createElement('div');
+      title.textContent = item.accepted ?? (item.candidate ? item.candidate + '（候选）' : '—');
+      printed.append(title);
+      const parts = [];
+      if (item.method) parts.push(item.method);
+      if (item.streak) parts.push('连续 ' + item.streak + ' 次 529');
+      if (Number.isInteger(item.used)) parts.push(item.used + (item.method === 'TraceOne' ? ' 对' : ' 个数字'));
+      if (item.reason && !item.accepted && item.reason !== entry.reason) parts.push(label(reasonLabels, item.reason));
+      if (typeof item.score === 'number') parts.push('评分 ' + (item.score * 100).toFixed(1) + '%');
+      if (!item.accepted && typeof item.unknown === 'number') parts.push('未知 ' + (item.unknown * 100).toFixed(1) + '%');
+      if (parts.length) {
+        const detail = document.createElement('span');
+        detail.className = 'sub';
+        detail.textContent = parts.join(' · ');
+        printed.append(detail);
+      }
+    });
     const result = row.insertCell();
     const pill = document.createElement('span');
     pill.className = 'pill';

@@ -51,7 +51,7 @@ test('probe pins the account, returns the completion and preserves a 529 status'
   await expect(gateway.probe(target, { prompt: 'question', expected_count: 3 })).rejects.toMatchObject({ code: 'overloaded', httpStatus: 529 });
 });
 
-test('a transient gateway connection failure is retried for account lists and probes', async () => {
+test('a transient gateway connection failure is retried only for account lists', async () => {
   let accountCalls = 0;
   let probeCalls = 0;
   const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', fetcher: async url => {
@@ -67,8 +67,8 @@ test('a transient gateway connection failure is retried for account lists and pr
   const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
   expect(await gateway.accounts('codex', false)).toHaveLength(1);
   expect(accountCalls).toBe(2);
-  expect(await gateway.probe(target, { prompt: 'question', expected_count: 3 })).toBe('1, 2, 3');
-  expect(probeCalls).toBe(2);
+  await expect(gateway.probe(target, { prompt: 'question' })).rejects.toMatchObject({ code: 'gateway_unavailable' });
+  expect(probeCalls).toBe(1);
 });
 
 test('a streamed probe concatenates deltas and asks the gateway to stream', async () => {
@@ -96,37 +96,7 @@ test('a streamed probe keeps reading until the response finishes even after enou
   expect(cancelled).toBe(false);
 });
 
-test('a streamed probe keeps the partial output when the probe deadline expires', async () => {
-  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', probeTimeout: 40, fetcher: async () =>
-    new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(encoder.encode(sseEvent('10, 20, 30, ')));
-      },
-    }), { headers: { 'Content-Type': 'text/event-stream' } }) });
-  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
-  // A real socket keeps the runtime alive while waiting; this in-memory stream needs a timer.
-  const keepAlive = setInterval(() => {}, 1000);
-  try {
-    expect(await gateway.probe(target, { prompt: 'question', expected_count: 330 })).toBe('10, 20, 30, ');
-  } finally { clearInterval(keepAlive); }
-});
-
-test('a streamed probe returns enough partial output at the deadline for the fingerprint to judge', async () => {
-  const numbers = Array.from({ length: 200 }, (_, index) => index % 355 + 1).join(', ');
-  const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', probeTimeout: 40, fetcher: async () =>
-    new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(encoder.encode(sseEvent(numbers)));
-      },
-    }), { headers: { 'Content-Type': 'text/event-stream' } }) });
-  const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
-  const keepAlive = setInterval(() => {}, 1000);
-  try {
-    expect(await gateway.probe(target, { prompt: 'question', expected_count: 330 })).toBe(numbers);
-  } finally { clearInterval(keepAlive); }
-});
-
-test('persistent gateway connection failures give up after the retries', async () => {
+test('failed probes never retry', async () => {
   let calls = 0;
   const gateway = createGateway({ url: '127.0.0.1:3425', secret: 'secret', fetcher: async () => {
     calls += 1;
@@ -135,7 +105,7 @@ test('persistent gateway connection failures give up after the retries', async (
   const target = { pin, provider: 'codex', model: 'codex/gpt-6.1-sol', lowEffort: new Set() };
   await expect(gateway.probe(target, { prompt: 'question', expected_count: 3 }))
     .rejects.toMatchObject({ code: 'gateway_unavailable' });
-  expect(calls).toBe(3);
+  expect(calls).toBe(1);
 });
 
 test('admin key is optional at runtime and update verifies the readback', async () => {
@@ -160,4 +130,77 @@ test('admin key is optional at runtime and update verifies the readback', async 
   expect(await gateway.update(account, false)).toBe(false);
   expect(writes).toEqual([{ auth: 'Bearer sk-magpie-key-admin', body: { agent: 'codex', user: 'me@example.com' } }]);
   expect((await gateway.accounts('codex', false))[0].enabled).toBe(false);
+});
+
+const probeTarget = { pin, model: 'codex/gpt-6.1-sol' };
+const challenge = { prompt: 'numbers', expected_count: 3 };
+const local = { url: '127.0.0.1:3425', secret: 'secret' };
+
+test('a silent stream times out without treating a heartbeat as content', async () => {
+  let calls = 0;
+  const gateway = createGateway({ ...local, idleTimeout: 30, fetcher: async () => {
+    if (++calls > 1) return streamed([sseEvent('1, 2, 3'), 'data: [DONE]\n\n']);
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(encoder.encode(': ping\n\n')); },
+    }), { headers: { 'Content-Type': 'text/event-stream' } });
+  } });
+  await expect(gateway.probe(probeTarget, challenge)).rejects.toMatchObject({ code: 'timeout' });
+  expect(calls).toBe(1);
+});
+
+test('a split final number is kept intact and the stream closes without DONE', async () => {
+  let closed = false;
+  const gateway = createGateway({ ...local, fetcher: async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(sseEvent('1, 2, 3')));
+      controller.enqueue(encoder.encode(sseEvent('55, ')));
+    },
+    cancel() { closed = true; },
+  }), { headers: { 'Content-Type': 'text/event-stream' } }) });
+  expect(await gateway.probe(probeTarget, challenge)).toBe('1, 2, 355, ');
+  expect(closed).toBe(true);
+});
+
+test('HTTP failures never retry a model request', async () => {
+  for (const status of [503, 429, 403, 529]) {
+    let calls = 0;
+    const gateway = createGateway({ ...local, fetcher: async () => {
+      if (++calls === 1) return new Response('', { status, headers: { 'Retry-After': '0' } });
+      return Response.json({ choices: [{ message: { content: 'ok' } }] });
+    } });
+    await expect(gateway.probe(probeTarget, challenge)).rejects.toMatchObject({ httpStatus: status });
+    expect(calls).toBe(1);
+  }
+});
+
+test('loopback HTTP stops on a stalled SSE body and keeps the account pin', async () => {
+  const pins = [];
+  let timer;
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    pins.push(request.headers.get('X-Magpie-Account'));
+    if (pins.length > 1) return streamed([sseEvent('10, 20, 30, ')]);
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(': heartbeat\n\n'));
+        timer = setTimeout(() => controller.close(), 2000);
+      },
+      cancel() { clearTimeout(timer); },
+    }), { headers: { 'Content-Type': 'text/event-stream' } });
+  } });
+  try {
+    const gateway = createGateway({ ...local, url: server.url.href, idleTimeout: 150 });
+    await expect(gateway.probe(probeTarget, challenge)).rejects.toMatchObject({ code: 'timeout' });
+    expect(pins).toEqual([pin]);
+  } finally {
+    clearTimeout(timer);
+    server.stop(true);
+  }
+});
+
+test('socket timeout is distinct from connection failure and user cancellation', async () => {
+  const gateway = createGateway({ ...local, networkRetries: 0, fetcher: async () => {
+    throw new DOMException('Timed out', 'TimeoutError');
+  } });
+  await expect(gateway.probe(probeTarget, challenge)).rejects.toMatchObject({ code: 'timeout' });
+  await expect(gateway.probe(probeTarget, challenge, AbortSignal.abort())).rejects.toMatchObject({ code: 'cancelled' });
 });

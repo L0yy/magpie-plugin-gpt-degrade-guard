@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ProbeError } from './gateway.js';
-import { expectedModel, officialGPT, selectableGPTModels, score as defaultScore } from './probes.js';
+import { expectedModel, officialGPT, selectableGPTModels } from './probes.js';
 import { currentSlot, parseCron } from './cron.js';
 import { detectModel } from './detect.js';
 
@@ -34,7 +34,7 @@ function thresholdValueOrThrow(value) {
   return value;
 }
 
-export function createScanner({ gateway, store, now = Date.now, scorer = defaultScore }) {
+export function createScanner({ gateway, store, now = Date.now, scorer }) {
   let active;
   let maintaining = false;
   store.repair(now());
@@ -43,7 +43,7 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
     const saved = store.get(scheduleKey);
     return {
       cron: typeof saved?.cron === 'string' ? saved.cron : '',
-      models: Array.isArray(saved?.models) ? saved.models : defaultModels,
+      models: Array.isArray(saved?.models) ? saved.models.filter(id => selectableGPTModels.includes(id)) : defaultModels,
       threshold: thresholdValue(saved?.threshold) ? saved.threshold : defaultThreshold,
       enabledAt: typeof saved?.enabledAt === 'number' ? saved.enabledAt : null,
     };
@@ -224,7 +224,7 @@ export function createScanner({ gateway, store, now = Date.now, scorer = default
       const current = settings();
       if (restored.length) {
         const models = current.models.length ? current.models
-          : [...new Set(restored.map(record => expectedModel(record.model)).filter(Boolean))];
+          : [...new Set(restored.map(record => expectedModel(record.model)).filter(id => selectableGPTModels.includes(id)))];
         if (models.length) {
           due = { origin: 'restored', slot: null, models, threshold: current.threshold,
             accountIds: new Set(restored.map(record => record.accountId)) };

@@ -1,83 +1,96 @@
 import { expect, test } from 'bun:test';
 import { detectModel } from '../src/detect.js';
-import { ProbeError } from '../src/gateway.js';
+import { createGateway, ProbeError } from '../src/gateway.js';
+import examples from './traceone-examples.json' with { type: 'json' };
 
-const target = { model: 'codex/gpt-6.1-sol', expected: 'gpt-6.1-sol' };
-const output = question => Array.from({ length: question.expected_count }, (_, i) => i * 133 % 355 + 1).join(', ');
-const accepted = (model, score = 0.99) => ({ accepted: model, candidate: model, score, reason: null });
-const overloaded = () => { throw new ProbeError('overloaded', 529); };
+const target = { pin: 'codex/demo', model: 'codex/gpt-6.1-terra', expected: 'gpt-6.1-terra' };
+const luna = 'gpt-6-luna';
+const overload = new ProbeError('overloaded', 529);
 
-test('three consecutive 529 responses are enough to call the account degraded', async () => {
-  let calls = 0;
-  const result = await detectModel({ target, threshold: 3, probe: async () => { calls += 1; overloaded(); } });
-  expect(result).toMatchObject({ status: 'degraded', reason: 'http_529' });
-  expect(calls).toBe(3);
-});
+async function check(answers, threshold = 3) {
+  const calls = [];
+  const result = await detectModel({ target, threshold, probe: (item, q) => {
+    calls.push(q.method);
+    const next = answers.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  }, scorer: (_, accepted) => ({ accepted }) });
+  return { calls, result };
+}
 
-test('the configured 529 streak threshold is respected', async () => {
-  let calls = 0;
-  const result = await detectModel({ target, threshold: 5, probe: async () => { calls += 1; overloaded(); } });
-  expect(result).toMatchObject({ status: 'degraded', reason: 'http_529' });
-  expect(calls).toBe(5);
-});
-
-test('a successful request breaks the 529 streak and the fingerprint decides', async () => {
-  let calls = 0;
-  const result = await detectModel({ target, threshold: 3, scorer: () => accepted('gpt-6.1-sol'), probe: async (_, question) => {
-    calls += 1;
-    if (calls <= 2) overloaded();
-    return output(question);
+test('production TraceOne prompt, account and low effort reach the gateway once', async () => {
+  const sent = [];
+  const gateway = createGateway({ url: 'localhost:3425', fetcher: async (_, options) => {
+    sent.push({ pin: options.headers['X-Magpie-Account'], ...JSON.parse(options.body) });
+    return Response.json({ choices: [{ message: { content: examples[target.expected] } }] });
   } });
-  expect(result).toMatchObject({ status: 'healthy' });
-  expect(calls).toBe(5);
+  const result = await detectModel({ target: { ...target, lowEffort: new Set([target.model]) }, probe: gateway.probe });
+  expect(result.status).toBe('healthy');
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ pin: target.pin, model: target.model, reasoning_effort: 'low', max_tokens: 1024 });
+  expect(sent[0].messages[0].content).toStartWith('Return exactly one JSON array of 48');
 });
 
-test('two successes followed by three consecutive 529 responses still degrade', async () => {
-  let calls = 0;
-  const result = await detectModel({ target, threshold: 3, scorer: () => accepted('gpt-6.1-sol'), probe: async (_, question) => {
-    calls += 1;
-    if (calls <= 2) return output(question);
-    overloaded();
-  } });
-  expect(result).toMatchObject({ status: 'degraded', reason: 'http_529' });
-  expect(calls).toBe(5);
-});
-
-test('a first-round Luna model degrades the account without a confirming round', async () => {
-  let calls = 0;
-  const result = await detectModel({ target, threshold: 3, scorer: () => accepted('gpt-6-luna'), probe: async (_, question) => {
-    calls += 1;
-    return output(question);
-  } });
-  expect(result).toMatchObject({ status: 'degraded', reason: 'fingerprint_mismatch' });
-  expect(result.evidence).toHaveLength(1);
-  expect(calls).toBe(3);
-});
-
-test('a first-round non-Luna model is not degraded, including a near model', async () => {
-  for (const model of ['gpt-6-astra', 'gpt-6.2-sol']) {
-    const result = await detectModel({ target, threshold: 3, scorer: () => accepted(model), probe: async (_, question) => output(question) });
-    expect(result).toMatchObject({ status: 'non_luna', reason: 'other_model' });
-  }
-});
-
-test('a round without an accepted model stays inconclusive', async () => {
-  const result = await detectModel({ target, threshold: 3, scorer: () => ({ accepted: null, candidate: null, score: 0.2, reason: 'unattributed' }), probe: async (_, question) => output(question) });
-  expect(result).toMatchObject({ status: 'unsure', reason: 'unattributed' });
-});
-
-test('errors other than 529 fail the check without degrading', async () => {
-  const result = await detectModel({ target, threshold: 3, probe: async () => { throw new ProbeError('timeout'); } });
-  expect(result).toMatchObject({ status: 'failed', reason: 'timeout' });
-});
-
-test('a truncated answer with too few numbers stays inconclusive', async () => {
-  const result = await detectModel({ target, threshold: 3, probe: async () => '1, 2, 3' });
+test('a malformed answer uses the 180-number fallback once, never a third request', async () => {
+  const calls = [];
+  const result = await detectModel({ target, probe: (_, q) => { calls.push(q); return '1,2,3'; } });
+  expect(calls.map(q => q.method)).toEqual(['TraceOne', 'ModelTrace']);
+  expect(calls[1].expected_count).toBe(180);
   expect(result).toMatchObject({ status: 'unsure', reason: 'invalid_sample' });
 });
 
-test('an aborted check is cancelled', async () => {
+test('only confirmed Luna evidence from both methods pauses an account', async () => {
+  for (const [a, b, status] of [
+    [luna, luna, 'degraded'], [luna, null, 'unsure'], [null, luna, 'unsure'],
+    [luna, target.expected, 'unsure'], [null, target.expected, 'healthy'], [null, null, 'unsure'],
+  ]) {
+    const { calls, result } = await check([a, b]);
+    expect(calls).toEqual(['TraceOne', 'ModelTrace']);
+    expect(result.status).toBe(status);
+    expect(result.evidence).toHaveLength(2);
+  }
+  const other = await check(['gpt-6-sol']);
+  expect(other.result.status).toBe('non_luna');
+  expect(other.calls).toEqual(['TraceOne']);
+});
+
+test('529 is bounded at the configured threshold in either phase', async () => {
+  for (const threshold of [1, 3, 5, 10]) {
+    const { calls, result } = await check(Array(threshold).fill(overload), threshold);
+    expect(result).toMatchObject({ status: 'degraded', reason: 'http_529' });
+    expect(calls).toHaveLength(threshold);
+  }
+  const fallback = await check([null, overload, overload, overload]);
+  expect(fallback.result.reason).toBe('http_529');
+  expect(fallback.calls).toEqual(['TraceOne', 'ModelTrace', 'ModelTrace', 'ModelTrace']);
+});
+
+test('a successful primary answer resets the overload streak', async () => {
+  const { calls, result } = await check([overload, overload, null, overload, overload, target.expected]);
+  expect(result.status).toBe('healthy');
+  expect(calls).toHaveLength(6);
+});
+
+test('network errors stop immediately, including in the fallback', async () => {
+  for (const code of ['timeout', 'gateway_unavailable', 'rate_limited', 'stream_interrupted']) {
+    const failure = new ProbeError(code);
+    const first = await check([failure]);
+    expect(first.calls).toHaveLength(1);
+    expect(first.result).toMatchObject({ status: 'failed', reason: code });
+    const second = await check([luna, failure]);
+    expect(second.calls).toHaveLength(2);
+    expect(second.result).toMatchObject({ status: 'unsure', reason: code });
+  }
+});
+
+test('cancelled checks never start another probe', async () => {
   const controller = new AbortController();
-  const result = await detectModel({ target, threshold: 3, signal: controller.signal, probe: async () => { controller.abort(); throw new ProbeError('cancelled'); } });
-  expect(result).toMatchObject({ status: 'cancelled', reason: 'cancelled' });
+  let calls = 0;
+  const result = await detectModel({ target, signal: controller.signal, probe: () => {
+    calls++;
+    controller.abort();
+    throw overload;
+  } });
+  expect(result.status).toBe('cancelled');
+  expect(calls).toBe(1);
 });

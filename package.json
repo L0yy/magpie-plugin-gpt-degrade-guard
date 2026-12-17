@@ -1,6 +1,6 @@
 {
   "name": "magpie-plugin-gpt-degrade-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Scheduled GPT degradation checks for official ChatGPT subscriptions, with automatic one-day account pauses.",
   "type": "module",
   "main": "./src/index.js",

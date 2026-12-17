@@ -1,3 +1,4 @@
+import { parseNumbers } from '../vendor/fingerprint-core.js';
 import { createHmac } from 'node:crypto';
 
 const providerPattern = /^[a-z0-9][a-z0-9_.-]{0,127}$/;
@@ -50,7 +51,7 @@ const pause = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', onAbort, { once: true });
 });
 
-export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTimeout = 360_000, networkRetries = 2 }) {
+export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTimeout = 60_000, idleTimeout = 45_000, networkRetries = 2 }) {
   const origin = loopback(url);
   const keyShape = /^[\x21-\x7e]{12,512}$/;
   let manageKey = adminKey ?? '';
@@ -77,15 +78,18 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
     catch { throw new ProbeError(signal?.aborted ? 'cancelled' : stop.aborted ? 'timeout' : 'invalid_response'); }
   }
 
-  async function retrying(operation, signal, probe = false) {
+  async function retrying(operation, signal) {
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await operation();
       } catch (error) {
         if (!(error instanceof ProbeError) || error.code === 'cancelled' || signal?.aborted) throw error;
-        if (probe) error.probe = true;
-        if (error.code !== 'gateway_unavailable' || attempt >= networkRetries) throw error;
-        await pause(250 * 2 ** attempt, signal);
+        const connection = error.code === 'gateway_unavailable';
+        const transient = ['timeout', 'stream_interrupted', 'invalid_response'].includes(error.code) ||
+          [408, 500, 502, 503, 504].includes(error.httpStatus) ||
+          (error.code === 'rate_limited' && error.retryAfter <= 10_000);
+        if (attempt >= networkRetries || (!connection && (!transient || attempt > 0))) throw error;
+        await pause(Math.max(error.retryAfter ?? 0, 250 * 2 ** attempt), signal);
       }
     }
   }
@@ -121,34 +125,50 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
     return rows.filter(item => counts.get(item.accountId) === 1);
   }
 
-  async function probeOnce(target, challenge, signal) {
-    const stop = AbortSignal.timeout(probeTimeout);
+  async function probe(target, challenge, signal) {
+    const idle = new AbortController();
+    let timer;
+    const progress = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => idle.abort(), idleTimeout);
+    };
+    progress();
+    const stop = AbortSignal.any([idle.signal, AbortSignal.timeout(probeTimeout)]);
+    try {
+      return await readProbe(target, challenge, signal, stop, progress);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function readProbe(target, challenge, signal, stop, progress) {
     const combined = signal ? AbortSignal.any([stop, signal]) : stop;
     let response;
     try {
       response = await fetcher(origin + '/v1/chat/completions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Magpie-GPT-Degrade-Guard', 'X-Magpie-Account': target.pin },
-        body: JSON.stringify({ model: target.model, messages: [{ role: 'user', content: challenge.prompt }], max_tokens: 4096,
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'User-Agent': 'Magpie-GPT-Degrade-Guard', 'X-Magpie-Account': target.pin },
+        body: JSON.stringify({ model: target.model, messages: [{ role: 'user', content: challenge.prompt }], max_tokens: 1024,
           stream: true, ...(target.lowEffort?.has(target.model) ? { reasoning_effort: 'low' } : {}) }),
         proxy: false, redirect: 'error', signal: combined, timeout: 0,
       });
-    } catch {
+    } catch (error) {
       if (signal?.aborted) throw new ProbeError('cancelled');
-      if (stop.aborted) return '';
+      if (stop.aborted || error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT') throw new ProbeError('timeout');
       throw new ProbeError('gateway_unavailable');
     }
     if (!response.ok) throw responseError(response);
-    if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+    if (!response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
       let data;
       try { data = await response.json(); }
       catch {
         if (signal?.aborted) throw new ProbeError('cancelled');
-        if (stop.aborted) return '';
+        if (stop.aborted) throw new ProbeError('timeout');
         throw new ProbeError('invalid_response');
       }
       if (data?.error || !data?.choices?.[0]) throw new ProbeError('invalid_response');
       const output = contentText(data.choices[0].message?.content);
+      if (!output.trim()) throw new ProbeError('invalid_response');
       if (output.length > 16_000) throw new ProbeError('invalid_sample');
       return output;
     }
@@ -159,7 +179,9 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
     let text = '';
     let finishReason = null;
     let sawEvent = false;
-    let truncated = false;
+    let interrupted = false;
+    let completedRuns = 0;
+    let inNumber = false;
     const onAbort = () => { reader.cancel().catch(() => {}); };
     combined.addEventListener('abort', onAbort, { once: true });
     if (combined.aborted) onAbort();
@@ -169,10 +191,10 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
         try { chunk = await reader.read(); }
         catch {
           if (signal?.aborted) throw new ProbeError('cancelled');
-          if (!stop.aborted && !text) throw new ProbeError('gateway_unavailable');
-          truncated = true;
+          interrupted = true;
           break;
         }
+        if (chunk.done && combined.aborted) break;
         if (chunk.done) {
           buffer += decoder.decode();
           if (buffer && !buffer.endsWith('\n')) buffer += '\n';
@@ -201,10 +223,27 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
           const choice = event?.choices?.[0];
           if (!choice) continue;
           const part = choice.delta ?? choice.message;
-          if (part?.content != null) text += contentText(part.content);
+          const delta = contentText(part?.content);
+          if (delta) {
+            text += delta;
+            // Avoid parsing the entire response for every token. Only complete
+            // digit runs can contribute to the cap, including across chunks.
+            for (const char of delta) {
+              const digit = char >= '0' && char <= '9';
+              if (inNumber && !digit) completedRuns++;
+              inNumber = digit;
+            }
+            progress();
+          }
           if (choice.finish_reason) finishReason = choice.finish_reason;
           if (text.length > 16_000) throw new ProbeError('invalid_sample');
           if (finishReason) { finished = true; break; }
+          // A digit at the end of a delta may still grow (3 -> 355).
+          if (delta && challenge.expected_count && completedRuns >= challenge.expected_count &&
+              parseNumbers(text.replace(/\d+$/, '')).length >= challenge.expected_count) {
+            finished = true;
+            break;
+          }
         }
         if (finished || chunk.done) break;
       }
@@ -213,13 +252,10 @@ export function createGateway({ url, secret, adminKey, fetcher = fetch, probeTim
       try { await reader.cancel(); } catch { /* The stream may already be closed or aborted. */ }
     }
     if (signal?.aborted) throw new ProbeError('cancelled');
-    if (!sawEvent && !truncated && !finishReason && !stop.aborted) throw new ProbeError('invalid_response');
-    if (text.length > 16_000) throw new ProbeError('invalid_sample');
+    if (stop.aborted || interrupted) {
+      if (!challenge.expected_count || parseNumbers(text).length < challenge.expected_count) throw new ProbeError(stop.aborted ? 'timeout' : 'stream_interrupted');
+    } else if (!sawEvent || !text.trim()) throw new ProbeError('invalid_response');
     return text;
-  }
-
-  function probe(target, challenge, signal) {
-    return retrying(() => probeOnce(target, challenge, signal), signal, true);
   }
 
   async function update(account, enabled) {

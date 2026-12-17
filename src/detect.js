@@ -1,60 +1,47 @@
-import { challenges, lunaModel, outcome, sample, score as defaultScore } from './probes.js';
+import { lunaModel, plan, score } from './probes.js';
 
-const overloaded = error => error?.httpStatus === 529 || error?.code === 'overloaded';
-const cancelled = (error, signal) => signal?.aborted || error?.code === 'cancelled';
-
-function decide(result) {
-  if (result.status === 'match') return { status: 'healthy', reason: null, evidence: result.evidence };
-  if (result.status === 'mismatch') {
-    return lunaModel(result.evidence?.[0]?.accepted)
-      ? { status: 'degraded', reason: 'fingerprint_mismatch', evidence: result.evidence }
-      : { status: 'non_luna', reason: 'other_model', evidence: result.evidence };
-  }
-  return { status: 'unsure', reason: result.reason ?? 'unconfirmed', evidence: result.evidence };
+function decide(expected, evidence) {
+  const last = evidence.at(-1);
+  const luna = evidence.filter(item => lunaModel(item.accepted)).length;
+  if (luna === 2) return { status: 'degraded', reason: 'confirmed_luna', evidence };
+  if (luna) return { status: 'unsure', reason: 'unconfirmed_luna', evidence };
+  if (!last.accepted) return { status: 'unsure', reason: last.reason ?? 'unconfirmed', evidence };
+  if (last.accepted === expected) return { status: 'healthy', reason: null, evidence };
+  return { status: 'non_luna', reason: 'other_model', evidence };
 }
 
-// A round collects three scoreable answers. A 529 fails the attempt without
-// consuming the round's question; enough consecutive 529s are degradation on
-// their own, while a later success breaks the streak again. Once the round is
-// scored, a non-expected accepted model is degradation immediately; there is
-// no confirming second round.
-export async function detectModel({ target, probe, threshold = 3, scorer = defaultScore, signal }) {
-  const limit = Math.max(6, threshold + 6);
-  let attempts = 0;
-  let streak = 0;
-
-  async function round() {
-    const samples = [];
-    for (const question of challenges()) {
-      for (;;) {
-        if (cancelled(undefined, signal)) return { status: 'cancelled', reason: 'cancelled' };
-        if (attempts >= limit) return { status: 'unsure', reason: 'probe_limit' };
-        attempts += 1;
-        try {
-          const text = await probe(target, question, signal);
-          const valid = sample(text, question.expected_count);
-          if (!valid) return { status: 'unsure', reason: 'invalid_sample' };
-          streak = 0;
-          samples.push(valid);
-          break;
-        } catch (error) {
-          if (cancelled(error, signal)) return { status: 'cancelled', reason: 'cancelled' };
-          if (overloaded(error)) {
-            streak += 1;
-            if (streak >= threshold) return { status: 'degraded', reason: 'http_529' };
-            continue;
-          }
-          return { status: 'failed', reason: error?.code ?? 'internal_error' };
+// Only consecutive HTTP 529 responses repeat a request. A successful answer resets the streak.
+export async function detectModel({ target, probe, scorer = score, threshold = 3, signal }) {
+  const evidence = [];
+  const cancelled = () => ({ status: 'cancelled', reason: 'cancelled', evidence });
+  const questions = plan(target.expected);
+  if (!questions.length) return { status: 'skipped', reason: 'invalid_models' };
+  const limit = Number.isInteger(threshold) && threshold >= 1 && threshold <= 10 ? threshold : 3;
+  for (const question of questions) {
+    let text;
+    for (let attempt = 1; attempt <= limit; attempt++) {
+      if (signal?.aborted) return cancelled();
+      try {
+        text = await probe(target, question, signal);
+        break;
+      } catch (error) {
+        if (signal?.aborted || error?.code === 'cancelled') return cancelled();
+        if (error?.httpStatus === 529 || error?.code === 'overloaded') {
+          if (attempt < limit) continue;
+          evidence.push({ method: question.method, reason: 'http_529', streak: attempt });
+          return { status: 'degraded', reason: 'http_529', evidence };
         }
+        const reason = error?.code ?? 'internal_error';
+        evidence.push({ method: question.method, reason });
+        return { status: evidence.length === 1 ? 'failed' : 'unsure', reason, evidence };
       }
     }
-    return { samples };
+    if (signal?.aborted) return cancelled();
+    let result;
+    try { result = scorer(question, text); }
+    catch { result = { accepted: null, reason: 'scoring_error' }; }
+    evidence.push({ method: question.method, ...result });
+    if (result.accepted && !lunaModel(result.accepted)) break;
   }
-
-  const scoredRound = await round();
-  if (scoredRound.status) return scoredRound;
-  let firstScore;
-  try { firstScore = scorer(scoredRound.samples); }
-  catch { return { status: 'failed', reason: 'scoring_error' }; }
-  return decide(outcome(target.expected, firstScore));
+  return decide(target.expected, evidence);
 }
